@@ -1,0 +1,310 @@
+"""Tests for the quilt assembly pipeline."""
+
+# Copyright 2022-2026 Yucheng Liu. Under the AGPL 3.0 License.
+# AGPL 3.0 License: https://www.gnu.org/licenses/agpl-3.0.txt .
+
+import json
+import pathlib
+
+import numpy
+from PIL import Image
+
+from aid_post.libs import blenders, configs, defaults, png_stream
+
+
+def _load_default_config():
+    """Load the default blenders configuration.
+
+    Returns:
+        Configuration dictionary copy.
+    """
+    location = pathlib.Path(defaults.default_blend_project_path) / defaults.blenders_config_name
+    return json.loads(location.read_text(encoding="utf-8"))
+
+
+def _write_fragments(folder, count, tile_size, seed):
+    """Write synthetic striped fragments into a folder.
+
+    Args:
+        folder: output folder path.
+        count: number of fragment files.
+        tile_size: square fragment size in pixels.
+        seed: random seed integer.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    random = numpy.random.default_rng(seed)
+    coordinates = numpy.arange(tile_size, dtype=numpy.float32)
+    grid_x, grid_y = numpy.meshgrid(coordinates, coordinates)
+
+    for index in range(count):
+        base = random.uniform(60.0, 190.0, size=3).astype(numpy.float32)
+        angle = random.uniform(0.0, numpy.pi)
+        phase = random.uniform(0.0, 2.0 * numpy.pi)
+        frequency = random.uniform(0.15, 0.35)
+        wave = numpy.sin(2.0 * numpy.pi * frequency * (grid_x * numpy.cos(angle) + grid_y * numpy.sin(angle)) + phase)
+        image = base[None, None, :] + wave[:, :, None] * random.uniform(15.0, 40.0)
+        array = numpy.clip(numpy.rint(image), 0, 255).astype(numpy.uint8)
+        Image.fromarray(array, mode="RGB").save(folder / f"fragment_{index:03d}.png")
+
+
+def _merge_settings(target, updates):
+    """Recursively merge update settings into a target dictionary.
+
+    Args:
+        target: configuration dictionary to modify.
+        updates: dictionary of update values.
+    """
+    for key, value in updates.items():
+        if isinstance(value, dict) and isinstance(target.get(key), dict):
+            _merge_settings(target[key], value)
+        else:
+            target[key] = value
+
+
+def _run_blender(fragments, project):
+    """Run the blender preparation and blending without console input.
+
+    Args:
+        fragments: fragment folder path.
+        project: blend project folder path.
+    """
+    blender = blenders.Blender(str(fragments), str(project), [], 1)
+    blender.prep()
+    blender.blend()
+
+
+def _quilt_project(fragments, project, settings, overrides=None):
+    """Create a quilt project and run it.
+
+    Args:
+        fragments: fragment folder path.
+        project: output project folder path.
+        settings: quilt assembly setting overrides.
+        overrides: optional top level configuration overrides.
+
+    Returns:
+        Project folder path.
+    """
+    project.mkdir(parents=True, exist_ok=True)
+    config = _load_default_config()
+    config["manual_seed"] = 20261227
+    config["save_frag_locations"] = False
+
+    _merge_settings(config["quilt_assembly"], settings)
+
+    if overrides:
+        config.update(overrides)
+
+    (project / "blenders_config.json").write_text(json.dumps(config, indent=4), encoding="utf-8")
+    _run_blender(fragments, project)
+    return project
+
+
+def _find_one(folder, pattern):
+    """Find one file matching a pattern.
+
+    Args:
+        folder: folder path.
+        pattern: glob pattern.
+
+    Returns:
+        Path of the first match or None.
+    """
+    matches = sorted(pathlib.Path(folder).glob(pattern))
+    return matches[0] if matches else None
+
+
+def test_png_stream_writer_roundtrip(tmp_path):
+    """Test that the streaming writer produces a valid lossless image."""
+    random = numpy.random.default_rng(11)
+    array = random.integers(0, 256, size=(37, 23, 3), dtype=numpy.uint8)
+    location = tmp_path / "stream.png"
+
+    with png_stream.PngStreamWriter(location, 23, 37, compress_level=6) as writer:
+        writer.write_rows(array[:5])
+        writer.write_rows(array[5:20])
+        writer.write_rows(array[20:])
+
+    with Image.open(location) as image:
+        loaded = numpy.asarray(image.convert("RGB"))
+
+    assert loaded.shape == array.shape
+    assert numpy.array_equal(loaded, array)
+
+
+def test_blenders_config_adds_quilt_defaults():
+    """Test that the configuration verifier inserts quilt defaults."""
+    config = _load_default_config()
+    config.pop("quilt_assembly", None)
+    verified = configs.BlendersConfig.verify(config)
+    quilt = verified["quilt_assembly"]
+    assert quilt["enabled"] is False
+    assert quilt["overlap"] % 4 == 0
+    assert quilt["guide"]["enabled"] is False
+    assert quilt["guide"]["layout_variation"]["enabled"] is True
+    assert quilt["guide"]["layout_variation"]["amplitude"] == 0.05
+    assert quilt["appearance"]["normalize_fragments"] is True
+
+
+def test_quilt_assembler_writes_requested_size(tmp_path):
+    """Test quilt assembly output size, report, preview, and determinism."""
+    fragments = tmp_path / "fragments"
+    _write_fragments(fragments, 16, 16, 5)
+    settings = {
+        "enabled": True,
+        "output_width": 48,
+        "output_height": 32,
+        "overlap": 8,
+        "candidate_count": 32,
+        "shortlist_count": 4,
+        "top_k": 2,
+        "usage_weight": 0.02,
+        "save_preview": True,
+        "preview_max_side": 64,
+    }
+    project = _quilt_project(fragments, tmp_path / "project", settings, overrides={"frag_resolution": 16})
+    image_path = _find_one(project, "Blended-From-*.png")
+    preview_path = _find_one(project, "Preview-From-*.png")
+    report_path = _find_one(project, "Quilt-Report-*.json")
+    assert image_path is not None
+    assert preview_path is not None
+    assert report_path is not None
+
+    with Image.open(image_path) as image:
+        first = numpy.asarray(image.convert("RGB"))
+
+    assert first.shape == (32, 48, 3)
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["output_size"] == {"width": 48, "height": 32}
+    assert report["tile_grid"]["total"] > 0
+
+    second_project = _quilt_project(
+        fragments, tmp_path / "project_second", settings, overrides={"frag_resolution": 16}
+    )
+    second_image_path = _find_one(second_project, "Blended-From-*.png")
+
+    with Image.open(second_image_path) as image:
+        second = numpy.asarray(image.convert("RGB"))
+
+    assert numpy.array_equal(first, second)
+
+
+def test_quilt_assembler_with_guide_and_reference(tmp_path):
+    """Test guide structure matching and reference appearance calibration."""
+    fragments = tmp_path / "fragments"
+    _write_fragments(fragments, 24, 16, 9)
+    guide = numpy.zeros((24, 40, 3), dtype=numpy.uint8)
+    guide[:, :, 0] = numpy.linspace(60, 180, 40, dtype=numpy.float32)[None, :]
+    guide[:, :, 1] = 120
+    guide[:, :, 2] = numpy.linspace(180, 80, 24, dtype=numpy.float32)[:, None]
+    guide_path = tmp_path / "guide.png"
+    Image.fromarray(guide, mode="RGB").save(guide_path)
+
+    reference = tmp_path / "reference.png"
+    Image.fromarray(guide, mode="RGB").resize((80, 48), resample=Image.BILINEAR).save(reference)
+
+    settings = {
+        "enabled": True,
+        "output_width": 48,
+        "output_height": 32,
+        "overlap": 8,
+        "candidate_count": 48,
+        "shortlist_count": 4,
+        "top_k": 2,
+        "usage_weight": 0.02,
+        "guide": {"enabled": True, "image_path": "../guide.png", "structure_weight": 1.0, "patch_grid": 8},
+        "appearance": {"normalize_fragments": True, "reference_image": "../reference.png"},
+    }
+    project = _quilt_project(fragments, tmp_path / "project", settings, overrides={"frag_resolution": 16})
+    image_path = _find_one(project, "Blended-From-*.png")
+    report_path = _find_one(project, "Quilt-Report-*.json")
+    assert image_path is not None
+    assert report_path is not None
+
+    with Image.open(image_path) as image:
+        output = numpy.asarray(image.convert("RGB"), dtype=numpy.float32)
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["guide"]["enabled"] is True
+    assert output.shape == (32, 48, 3)
+    guide_mean = guide.reshape(-1, 3).mean(axis=0)
+    output_mean = output.reshape(-1, 3).mean(axis=0)
+    assert numpy.allclose(output_mean, guide_mean, atol=35.0)
+
+
+def test_layout_variation_changes_macro_and_keeps_micro(tmp_path):
+    """Test that layout variation changes macro layout while keeping micro statistics."""
+    fragments = tmp_path / "fragments"
+    _write_fragments(fragments, 24, 16, 17)
+    guide = numpy.zeros((32, 48, 3), dtype=numpy.uint8)
+    guide[:, :24, :] = [80, 90, 110]
+    guide[:, 24:, :] = [160, 150, 130]
+    guide[8:24, 16:32, :] = [130, 120, 100]
+    guide_path = tmp_path / "guide.png"
+    Image.fromarray(guide, mode="RGB").save(guide_path)
+
+    base_settings = {
+        "enabled": True,
+        "output_width": 48,
+        "output_height": 32,
+        "overlap": 8,
+        "candidate_count": 48,
+        "shortlist_count": 4,
+        "top_k": 2,
+        "usage_weight": 0.02,
+        "guide": {"enabled": True, "image_path": "../guide.png", "structure_weight": 1.0, "patch_grid": 8},
+    }
+    fixed_settings = dict(base_settings)
+    fixed_settings["guide"] = dict(base_settings["guide"])
+    fixed_settings["guide"]["layout_variation"] = {"enabled": False}
+    fixed_project = _quilt_project(
+        fragments, tmp_path / "project_fixed", fixed_settings, overrides={"frag_resolution": 16}
+    )
+    fixed_image = _find_one(fixed_project, "Blended-From-*.png")
+
+    varied_settings = dict(base_settings)
+    varied_settings["guide"] = dict(base_settings["guide"])
+    varied_settings["guide"]["layout_variation"] = {
+        "enabled": True,
+        "amplitude": 0.2,
+        "wavelength": 0.4,
+        "shift_x": 0.15,
+        "shift_y": -0.1,
+        "mode_count": 3,
+        "seed_offset": 7919,
+    }
+    varied_project = _quilt_project(
+        fragments, tmp_path / "project_varied", varied_settings, overrides={"frag_resolution": 16}
+    )
+    varied_image = _find_one(varied_project, "Blended-From-*.png")
+    varied_report = json.loads(_find_one(varied_project, "Quilt-Report-*.json").read_text(encoding="utf-8"))
+
+    with Image.open(fixed_image) as image:
+        fixed_array = numpy.asarray(image.convert("RGB"), dtype=numpy.float32)
+
+    with Image.open(varied_image) as image:
+        varied_array = numpy.asarray(image.convert("RGB"), dtype=numpy.float32)
+
+    assert not numpy.array_equal(fixed_array, varied_array)
+    variation = varied_report["guide"]["layout_variation"]
+    assert variation["enabled"] is True
+    assert variation["maximum_displacement_x"] > 0.0
+    assert variation["maximum_displacement_y"] > 0.0
+
+    guide_array = guide.astype(numpy.float32)
+    guide_std = float(guide_array.std())
+    varied_std = float(varied_array.std())
+    assert 0.55 * guide_std <= varied_std <= 1.6 * guide_std
+    output_mean = varied_array.reshape(-1, 3).mean(axis=0)
+    guide_mean = guide_array.reshape(-1, 3).mean(axis=0)
+    assert numpy.allclose(output_mean, guide_mean, atol=25.0)
+
+    second_project = _quilt_project(
+        fragments, tmp_path / "project_varied_second", varied_settings, overrides={"frag_resolution": 16}
+    )
+    second_image = _find_one(second_project, "Blended-From-*.png")
+
+    with Image.open(second_image) as image:
+        second_array = numpy.asarray(image.convert("RGB"), dtype=numpy.float32)
+
+    assert numpy.array_equal(varied_array, second_array)

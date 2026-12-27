@@ -28,5 +28,44 @@
         "enabled": false,
         "coefficients": [1],
         "exponents": [1]
+    },
+    "quilt_assembly": {
+        "enabled": false,
+        "output_width": 0,
+        "output_height": 0,
+        "overlap": 24,
+        "candidate_count": 512,
+        "shortlist_count": 16,
+        "top_k": 3,
+        "usage_weight": 0.02,
+        "allow_flipping": true,
+        "allow_rotating": true,
+        "feather": true,
+        "png_compress_level": 6,
+        "save_preview": true,
+        "preview_max_side": 1600,
+        "guide": {
+            "enabled": false,
+            "image_path": null,
+            "structure_weight": 1.0,
+            "seam_weight": 1.0,
+            "patch_grid": 16,
+            "max_guide_side": 2048,
+            "layout_variation": {
+                "enabled": true,
+                "amplitude": 0.05,
+                "wavelength": 0.6,
+                "shift_x": 0.0,
+                "shift_y": 0.0,
+                "mode_count": 4,
+                "seed_offset": 7919
+            }
+        },
+        "appearance": {
+            "normalize_fragments": true,
+            "target_mean": null,
+            "target_std": null,
+            "reference_image": null
+        }
     }
 }

@@ -64,3 +64,57 @@ The session writes the following files to the blend project folder:
 - `Frags-From-<source>-Time-<time>.jpg` contains the fragment grid when `frags_grid.save` is true.
 - `Frag-Locations-From-<source>-Time-<time>.txt` contains the fragment locations when `save_frag_locations` is true.
 - `log.txt` contains the session log.
+
+# Quilt Assembly Mode
+
+The `quilt_assembly` section selects the large texture assembly mode.
+Set `quilt_assembly.enabled` to `true` to use this mode instead of the gradient blender.
+The quilt mode requires square fragments and uses `frag_resolution` as the tile size.
+
+The configuration fields are:
+
+- `output_width` and `output_height` are the requested output size in pixels.
+  The value `0` derives the axis size from `x_frag_count` or `y_frag_count`.
+- `overlap` is the overlap width in pixels.
+  The value is a multiple of 4 from 0 to half of the tile size.
+- `candidate_count` is the random view sample count for each tile.
+- `shortlist_count` is the coarse shortlist count that receives exact scoring.
+- `top_k` is the explored choice count for the random tie break.
+- `usage_weight` penalizes repeated use of one fragment view.
+- `allow_flipping` and `allow_rotating` enable the dihedral transform set.
+- `feather` smooths the minimum error cut mask.
+- `png_compress_level` sets the Portable Network Graphics compression level from 0 to 9.
+- `save_preview` and `preview_max_side` control the downsampled preview image.
+- `guide` holds the optional guide configuration.
+  - `enabled` enables guide structure matching.
+  - `image_path` is the guide image path.
+    A relative path resolves against the blend project folder.
+  - `structure_weight` weights the guide structure match.
+  - `seam_weight` weights the overlap seam match.
+  - `patch_grid` is the guide patch grid size.
+  - `max_guide_side` limits the internal guide resolution.
+  - `layout_variation` holds the macro layout variation configuration.
+    - `enabled` enables the smooth macro layout variation.
+    - `amplitude` is the smooth displacement amplitude as a fraction of each canvas axis.
+    - `wavelength` is the smooth displacement wavelength as a fraction of the canvas.
+    - `shift_x` and `shift_y` are global guide shifts as fractions of the canvas axes.
+    - `mode_count` is the number of low frequency wave modes.
+    - `seed_offset` is the seed offset for the layout variation field.
+- `appearance` holds the appearance calibration configuration.
+  - `normalize_fragments` normalizes each fragment to a unit luminance contrast pattern.
+  - `target_mean` and `target_std` are optional three channel target statistics.
+  - `reference_image` is an optional image path for target statistics.
+
+The guide supplies the coarse layout and local color statistics.
+The fragments supply all output texture detail.
+When `layout_variation.enabled` is true, the session samples the guide through a smooth seeded displacement field.
+The displaced guide lookup changes the macro feature positions and shapes by a small controlled amount.
+The displaced guide lookup keeps each local guide block statistics and structure patch, so the micro features stay the
+same as the guide.
+The guide image receives reflected padding before the displaced lookup, so the border regions keep valid micro texture
+without clamping streaks.
+The session selects fragments that match the guide structure and the neighbor overlap.
+The session joins neighboring fragments with minimum error cuts.
+The session writes the quilt output as `Blended-From-<source>-Time-<time>.png`.
+The session writes the preview as `Preview-From-<source>-Time-<time>.png`.
+The session writes the report as `Quilt-Report-From-<source>-Time-<time>.json`.

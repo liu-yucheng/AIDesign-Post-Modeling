@@ -73,6 +73,14 @@ reset:
 - Supports random fragment selection, random flipping, and random rotation.
 - Supports square and rectangular fragments with gradient blend functions.
 - Writes the blended output images and a log file to the project folder.
+- Provides a guide-aware quilt assembly mode for generated fragments.
+- Normalizes fragment contrast and transfers guide block statistics to each fragment.
+- Adds a seeded smooth layout variation so the macro layout differs slightly from the guide while local micro
+  statistics and structure stay matched to the guide.
+- Selects fragments by overlap seam match, guide structure match, and usage balance.
+- Joins neighboring fragments with minimum error cuts and optional mask feathering.
+- Streams very large Portable Network Graphics outputs with bounded memory use.
+- Writes a preview image and a JSON report that records size, timing, and statistics.
 
 # Dependencies
 
