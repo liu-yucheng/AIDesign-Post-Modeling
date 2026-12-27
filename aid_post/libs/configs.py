@@ -186,6 +186,80 @@ class BlendersConfig(Config):
         from_dict[key] = val
 
     @classmethod
+    def _verify_bool_with_default(cls, from_dict, key, default):
+        """Verify one boolean value and insert the default when missing."""
+        if key in from_dict:
+            cls._verify_bool(from_dict, key)
+        else:
+            from_dict[key] = bool(default)
+
+    @classmethod
+    def _verify_int_with_default(cls, from_dict, key, default, minimum, maximum=None, multiple=None):
+        """Verify one integer value with bounds and insert the default when missing."""
+        if key in from_dict:
+            val = int(from_dict[key])
+        else:
+            val = int(default)
+
+        if val < minimum:
+            val = int(minimum)
+
+        if maximum is not None and val > maximum:
+            val = int(maximum)
+
+        if multiple is not None and multiple > 1:
+            val = int(round(val / float(multiple))) * int(multiple)
+
+            if val < minimum:
+                val = int(minimum)
+
+            if maximum is not None and val > maximum:
+                val = int(maximum)
+
+            if val % int(multiple) != 0:
+                val = max(int(minimum), val - val % int(multiple))
+
+        from_dict[key] = val
+
+    @classmethod
+    def _verify_float_with_default(cls, from_dict, key, default, minimum, maximum=None):
+        """Verify one float value with bounds and insert the default when missing."""
+        if key in from_dict:
+            val = float(from_dict[key])
+        else:
+            val = float(default)
+
+        if val < minimum:
+            val = float(minimum)
+
+        if maximum is not None and val > maximum:
+            val = float(maximum)
+
+        from_dict[key] = val
+
+    @classmethod
+    def _verify_optional_color(cls, from_dict, key):
+        """Verify one optional three channel color list."""
+        if key not in from_dict or from_dict[key] is None:
+            from_dict[key] = None
+            return
+
+        val = [float(elem) for elem in from_dict[key]]
+
+        if len(val) != 3:
+            from_dict[key] = None
+        else:
+            from_dict[key] = val
+
+    @classmethod
+    def _verify_optional_string(cls, from_dict, key):
+        """Verify one optional string value."""
+        if key not in from_dict or from_dict[key] is None:
+            from_dict[key] = None
+        else:
+            from_dict[key] = str(from_dict[key])
+
+    @classmethod
     def verify(cls, from_dict):
         """Verify the operation."""
         from_dict: dict = from_dict
@@ -296,6 +370,79 @@ class BlendersConfig(Config):
             subdict[coefs_key] = [float(1)]
             subdict[exps_key] = [float(1)]
         # end if
+
+        quilt_key = "quilt_assembly"
+
+        if quilt_key in from_dict:
+            subdict = from_dict[quilt_key]
+        else:
+            from_dict[quilt_key] = {}
+            subdict = from_dict[quilt_key]
+        # end if
+
+        cls._verify_bool_with_default(subdict, "enabled", False)
+        minimum_tile = int(from_dict["frag_resolution"])
+        cls._verify_int_with_default(subdict, "output_width", 0, 0)
+        cls._verify_int_with_default(subdict, "output_height", 0, 0)
+        maximum_overlap = max(0, minimum_tile // 2)
+        cls._verify_int_with_default(subdict, "overlap", min(24, maximum_overlap), 0, maximum_overlap, multiple=4)
+        cls._verify_int_with_default(subdict, "candidate_count", 512, 32, None)
+        cls._verify_int_with_default(subdict, "shortlist_count", 16, 4, None)
+        cls._verify_int_with_default(subdict, "top_k", 3, 1, 8)
+        cls._verify_float_with_default(subdict, "usage_weight", 0.02, 0.0)
+        cls._verify_bool_with_default(subdict, "allow_flipping", True)
+        cls._verify_bool_with_default(subdict, "allow_rotating", True)
+        cls._verify_bool_with_default(subdict, "feather", True)
+        cls._verify_int_with_default(subdict, "png_compress_level", 6, 0, 9)
+        cls._verify_bool_with_default(subdict, "save_preview", True)
+        cls._verify_int_with_default(subdict, "preview_max_side", 1600, 64, None)
+
+        guide_key = "guide"
+
+        if guide_key in subdict:
+            guide = subdict[guide_key]
+        else:
+            subdict[guide_key] = {}
+            guide = subdict[guide_key]
+        # end if
+
+        cls._verify_bool_with_default(guide, "enabled", False)
+        cls._verify_optional_string(guide, "image_path")
+        cls._verify_float_with_default(guide, "structure_weight", 1.0, 0.0)
+        cls._verify_float_with_default(guide, "seam_weight", 1.0, 0.0)
+        cls._verify_int_with_default(guide, "patch_grid", 16, 4, 32, multiple=4)
+        cls._verify_int_with_default(guide, "max_guide_side", 2048, 256, None)
+
+        variation_key = "layout_variation"
+
+        if variation_key in guide:
+            variation = guide[variation_key]
+        else:
+            guide[variation_key] = {}
+            variation = guide[variation_key]
+        # end if
+
+        cls._verify_bool_with_default(variation, "enabled", True)
+        cls._verify_float_with_default(variation, "amplitude", 0.05, 0.0, 0.30)
+        cls._verify_float_with_default(variation, "wavelength", 0.60, 0.15, 2.0)
+        cls._verify_float_with_default(variation, "shift_x", 0.0, -0.25, 0.25)
+        cls._verify_float_with_default(variation, "shift_y", 0.0, -0.25, 0.25)
+        cls._verify_int_with_default(variation, "mode_count", 4, 1, 8)
+        cls._verify_int_with_default(variation, "seed_offset", 7919, 0, None)
+
+        appearance_key = "appearance"
+
+        if appearance_key in subdict:
+            appearance = subdict[appearance_key]
+        else:
+            subdict[appearance_key] = {}
+            appearance = subdict[appearance_key]
+        # end if
+
+        cls._verify_bool_with_default(appearance, "normalize_fragments", True)
+        cls._verify_optional_color(appearance, "target_mean")
+        cls._verify_optional_color(appearance, "target_std")
+        cls._verify_optional_string(appearance, "reference_image")
 
         result: dict = from_dict
         return result

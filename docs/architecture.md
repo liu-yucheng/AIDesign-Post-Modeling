@@ -22,6 +22,8 @@ aid_post/
     defaults.py
     grads.py
     pack_info.py
+    png_stream.py
+    quilters.py
     utils.py
   tests/
     test_as_blackbox.py
@@ -46,6 +48,11 @@ The default app data file is in `aid_post_default_configs/app_data/`.
 `aid_post/libs/blenders.py` defines the `Blender` class.
 The class reads the project configuration, prepares the fragments, allocates the canvas matrices, blends the fragment
 blocks, and saves the output images.
+When `quilt_assembly.enabled` is true, the class delegates the work to `QuiltAssembler`.
+
+`aid_post/libs/quilters.py` defines the `QuiltAssembler` class for guide-aware large texture assembly.
+
+`aid_post/libs/png_stream.py` defines the `PngStreamWriter` class for streaming Portable Network Graphics output.
 
 `aid_post/libs/configs.py` defines the `Config` base class and the `BlendersConfig` class.
 `BlendersConfig.verify` clamps and converts the configuration values to valid types and ranges.
@@ -77,6 +84,36 @@ The `Blender` class runs the following pipeline:
 6. Prepare the output canvas.
 7. Blend each fragment block into the canvas.
 8. Save the blended output images and the log file.
+
+# Quilt Assembly Pipeline
+
+The `QuiltAssembler` class runs the following pipeline:
+
+1. Resolve the tile size, overlap, tile grid, canvas size, and crop offsets.
+2. Load the fragment pool and compute the pool color statistics.
+3. Normalize each fragment to a per-channel unit contrast pattern.
+4. Load the optional guide image and build its integral images and sampling tables.
+5. Build the seeded smooth layout variation displacement field when enabled.
+6. Build the dihedral transform views and coarse seam and patch descriptors.
+7. For each tile, sample the guide at the displaced position for local statistics and structure, sample candidate
+   views, and score them by overlap seam error, guide structure error, and usage.
+8. Score the shortlist with exact seam errors and choose the candidate.
+9. Render the chosen tile with the guide block statistics or the global target statistics.
+10. Composite the tile with minimum error cuts and a smoothed mask.
+11. Emit completed canvas rows through the crop window to the streaming image writer.
+12. Write the preview image and the JSON report.
+
+The `layout_variation` settings build two smooth displacement grids over the tile grid from a seeded sum of low
+frequency sine waves and a global shift.
+The guide lookup applies the displacement to the tile sampling origin before it reads the block statistics and the
+local structure patch.
+The guide image receives reflected padding by the maximum displacement, so the displaced lookup has valid guide
+content near the borders.
+The output macro layout therefore differs slightly from the guide, while each tile keeps the micro statistics and
+micro structure of the guide block that it samples.
+
+The row buffer holds one tile height of canvas rows.
+The streaming writer compresses image rows directly, so the memory cost does not grow with the output height.
 
 # Gradient Functions
 

@@ -13,7 +13,7 @@ from os import path as ospath
 import numpy
 from PIL import Image as pil_image
 
-from aid_post.libs import configs, contexts, defaults, grads, utils
+from aid_post.libs import configs, contexts, defaults, grads, quilters, utils
 
 # Aliases
 
@@ -65,6 +65,8 @@ class Blender:
         """Configuration."""
         self._context = _BlenderContext()
         """Context."""
+        self._quilt_assembler = None
+        """Quilt assembler for the quilt assembly mode."""
 
     def logstr(self, string="", debug_level=0):
         """Logs a string.
@@ -133,6 +135,9 @@ class Blender:
 
         self._config = _BlendersConfig.verify(self._config)
         self.logln("Verified blenders config", 1)
+        quilt_enabled = bool(self._config["quilt_assembly"]["enabled"])
+        c.quilt_enabled = quilt_enabled
+        self.logln(f"Quilt assembly: {quilt_enabled}", 1)
 
         # Parse manual_seed
 
@@ -201,6 +206,14 @@ class Blender:
             frag_shape = "square"
             frag_width = frag_res
             frag_height = frag_res
+        # end if
+
+        if quilt_enabled and frag_width != frag_height:
+            frag_res = int(self._config["frag_resolution"])
+            frag_shape = "square (quilt assembly)"
+            frag_width = frag_res
+            frag_height = frag_res
+            self.logln("Quilt assembly uses square fragments and ignores rectangular overrides", 1)
         # end if
 
         c.frag_width = frag_width
@@ -1014,9 +1027,23 @@ class Blender:
         self._parse_config()
         self._tweak_pil_safety()
         self._prep_frags()
-        self._prep_matrices()
-        self._prep_canvas()
-        self._prep_frags_grid()
+
+        if bool(self._context.quilt_enabled):
+            seed = self._context.rand_seed
+            self._quilt_assembler = quilters.QuiltAssembler(
+                self._config,
+                self._context.frag_locs,
+                self._context.frags_name,
+                self._proj_path,
+                seed,
+                self.logln,
+            )
+            self._quilt_assembler.prepare()
+        else:
+            self._prep_matrices()
+            self._prep_canvas()
+            self._prep_frags_grid()
+        # end if
 
         info = str("-\nBlender completed preparation")
 
@@ -1030,12 +1057,17 @@ class Blender:
         info = str("Started blending\n-")
 
         self.logln(info)
-        self._blend_blocks()
-        self._save_blended_blocks()
-        self._render_frags_grid()
-        self._save_frags_grid()
-        self._record_frag_locs()
-        self._save_frag_locs()
+
+        if bool(self._context.quilt_enabled):
+            self._quilt_assembler.run()
+        else:
+            self._blend_blocks()
+            self._save_blended_blocks()
+            self._render_frags_grid()
+            self._save_frags_grid()
+            self._record_frag_locs()
+            self._save_frag_locs()
+        # end if
 
         info = str("-\nCompleted blending")
 

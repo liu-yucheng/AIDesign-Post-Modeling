@@ -56,6 +56,44 @@ Configuration item descriptions are listed below.
   - `enabled`. Whether to enable custom gradient. Type `bool`.
   - `coefficients`. Gradient polynomial coefficients. Type `list[float]`.
   - `exponents`. Gradient polynomial coefficients. Type `list[float]`.
+- `quilt_assembly`. Guide aware quilt assembly configuration. Type `dict`.
+  - `enabled`. Whether to use quilt assembly instead of the gradient blender. Type `bool`.
+  - `output_width`. Output width in pixels. Type `int`. Range [0, ). The value `0` derives the width from the tile
+    grid.
+  - `output_height`. Output height in pixels. Type `int`. Range [0, ). The value `0` derives the height from the tile
+    grid.
+  - `overlap`. Fragment overlap in pixels. Type `int`. Range [0, half of the fragment resolution]. The value is a
+    multiple of 4.
+  - `candidate_count`. Random view sample count for each tile. Type `int`. Range [32, ).
+  - `shortlist_count`. Coarse shortlist count for exact scoring. Type `int`. Range [4, ).
+  - `top_k`. Explored choice count for the random tie break. Type `int`. Range [1, 8].
+  - `usage_weight`. Penalty weight for repeated fragment view use. Type `float`. Range [0, ).
+  - `allow_flipping`. Whether to enable horizontal flip variants. Type `bool`.
+  - `allow_rotating`. Whether to enable quarter turn rotation variants. Type `bool`.
+  - `feather`. Whether to smooth the minimum error cut mask. Type `bool`.
+  - `png_compress_level`. Output Portable Network Graphics compression level. Type `int`. Range [0, 9].
+  - `save_preview`. Whether to save the downsampled preview image. Type `bool`.
+  - `preview_max_side`. Maximum preview side length in pixels. Type `int`. Range [64, ).
+  - `guide`. Guide image configuration. Type `dict`.
+    - `enabled`. Whether to enable guide structure matching. Type `bool`.
+    - `image_path`. Guide image file path or `null`. A relative path resolves against the blend project folder.
+    - `structure_weight`. Weight of the guide structure match. Type `float`. Range [0, ).
+    - `seam_weight`. Weight of the overlap seam match. Type `float`. Range [0, ).
+    - `patch_grid`. Guide patch grid size. Type `int`. Range [4, 32]. The value is a multiple of 4.
+    - `max_guide_side`. Maximum internal guide side length in pixels. Type `int`. Range [256, ).
+    - `layout_variation`. Smooth macro layout variation configuration. Type `dict`.
+      - `enabled`. Whether to enable the smooth macro layout variation. Type `bool`.
+      - `amplitude`. Displacement amplitude as a fraction of each canvas axis. Type `float`. Range [0, 0.3].
+      - `wavelength`. Displacement wavelength as a fraction of the canvas. Type `float`. Range [0.15, 2].
+      - `shift_x`. Global guide shift as a fraction of the canvas width. Type `float`. Range [-0.25, 0.25].
+      - `shift_y`. Global guide shift as a fraction of the canvas height. Type `float`. Range [-0.25, 0.25].
+      - `mode_count`. Number of low frequency wave modes. Type `int`. Range [1, 8].
+      - `seed_offset`. Seed offset for the layout variation field. Type `int`. Range [0, ).
+  - `appearance`. Appearance calibration configuration. Type `dict`.
+    - `normalize_fragments`. Whether to normalize each fragment to a unit luminance contrast pattern. Type `bool`.
+    - `target_mean`. Optional three channel target mean or `null`. Type `typing.Union[list[float], None]`.
+    - `target_std`. Optional three channel target standard deviation or `null`. Type `typing.Union[list[float], None]`.
+    - `reference_image`. Optional reference image path for target statistics or `null`. Type `typing.Union[str, None]`.
 
 # Result Files
 
@@ -73,6 +111,13 @@ Blended images.
 `frags_grid.save = true` completes.
 
 Grids of fragments.
+
+## `Blended-From-<source>-Time-<time>.png`, `Preview-From-<source>-Time-<time>.png`, and
+`Quilt-Report-From-<source>-Time-<time>.json`
+
+**Note:** Not present until an AIDesign-Post-Modeling blending session with `quilt_assembly.enabled = true` completes.
+
+Quilt output image, preview image, and JSON report.
 
 ## `log.txt`
 
