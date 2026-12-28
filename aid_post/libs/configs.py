@@ -393,6 +393,10 @@ class BlendersConfig(Config):
         cls._verify_bool_with_default(subdict, "allow_flipping", True)
         cls._verify_bool_with_default(subdict, "allow_rotating", True)
         cls._verify_bool_with_default(subdict, "feather", True)
+        cls._verify_float_with_default(subdict, "vein_weight", 0.5, 0.0)
+        cls._verify_float_with_default(subdict, "cut_vein_weight", 0.5, 0.0)
+        cls._verify_bool_with_default(subdict, "spline_blend", True)
+        cls._verify_int_with_default(subdict, "spline_scale", 4, 1, 64)
         cls._verify_int_with_default(subdict, "png_compress_level", 6, 0, 9)
         cls._verify_bool_with_default(subdict, "save_preview", True)
         cls._verify_int_with_default(subdict, "preview_max_side", 1600, 64, None)
@@ -440,6 +444,7 @@ class BlendersConfig(Config):
         # end if
 
         cls._verify_bool_with_default(appearance, "normalize_fragments", True)
+        cls._verify_bool_with_default(appearance, "covariance_match", True)
         cls._verify_optional_color(appearance, "target_mean")
         cls._verify_optional_color(appearance, "target_std")
         cls._verify_optional_string(appearance, "reference_image")

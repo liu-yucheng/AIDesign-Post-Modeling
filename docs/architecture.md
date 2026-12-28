@@ -52,6 +52,9 @@ When `quilt_assembly.enabled` is true, the class delegates the work to `QuiltAss
 
 `aid_post/libs/quilters.py` defines the `QuiltAssembler` class for guide-aware large texture assembly.
 
+`aid_post/libs/quilters.py` also provides the natural fusion helpers: luminance gradients, box blur for the
+multiresolution spline bands, and the covariance color transfer transform.
+
 `aid_post/libs/png_stream.py` defines the `PngStreamWriter` class for streaming Portable Network Graphics output.
 
 `aid_post/libs/configs.py` defines the `Config` base class and the `BlendersConfig` class.
@@ -97,9 +100,12 @@ The `QuiltAssembler` class runs the following pipeline:
 6. Build the dihedral transform views and coarse seam and patch descriptors.
 7. For each tile, sample the guide at the displaced position for local statistics and structure, sample candidate
    views, and score them by overlap seam error, guide structure error, and usage.
-8. Score the shortlist with exact seam errors and choose the candidate.
+8. Score the shortlist with exact seam errors, luminance gradient continuity, guide structure error, and usage, and
+   choose the candidate.
 9. Render the chosen tile with the guide block statistics or the global target statistics.
-10. Composite the tile with minimum error cuts and a smoothed mask.
+   When covariance matching is enabled, transform the tile color covariance to the guide block color covariance.
+10. Composite the tile with minimum error cuts, an optional gradient penalty on the cut path, a smoothed mask, and a
+    multiresolution spline blend of the overlap bands.
 11. Emit completed canvas rows through the crop window to the streaming image writer.
 12. Write the preview image and the JSON report.
 

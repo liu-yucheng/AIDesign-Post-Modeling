@@ -9,7 +9,7 @@ import pathlib
 import numpy
 from PIL import Image
 
-from aid_post.libs import blenders, configs, defaults, png_stream
+from aid_post.libs import blenders, configs, defaults, png_stream, quilters
 
 
 def _load_default_config():
@@ -144,6 +144,93 @@ def test_blenders_config_adds_quilt_defaults():
     assert quilt["guide"]["layout_variation"]["enabled"] is True
     assert quilt["guide"]["layout_variation"]["amplitude"] == 0.05
     assert quilt["appearance"]["normalize_fragments"] is True
+    assert quilt["vein_weight"] == 0.5
+    assert quilt["cut_vein_weight"] == 0.5
+    assert quilt["spline_blend"] is True
+    assert quilt["spline_scale"] == 4
+    assert quilt["appearance"]["covariance_match"] is True
+
+
+def test_box_blur_preserves_constant_arrays():
+    """Test that the box blur keeps a constant array unchanged and is symmetric."""
+    constant = numpy.full((16, 12, 3), 37.0, dtype=numpy.float32)
+    constant[:, :, 1] = 91.0
+    constant[:, :, 2] = 203.0
+    blurred = quilters._box_blur(constant, 3)
+    assert blurred.shape == constant.shape
+    assert numpy.allclose(blurred, constant, atol=1e-4)
+
+    random = numpy.random.default_rng(23).uniform(0.0, 255.0, size=(16, 12, 3)).astype(numpy.float32)
+    one_pass = quilters._box_blur(random, 2)
+    forward = quilters._box_blur(one_pass, 2)
+    backward = quilters._box_blur(quilters._box_blur(random[::-1, ::-1, :], 2)[::-1, ::-1, :], 2)
+    assert numpy.allclose(forward, backward, atol=1e-3)
+
+
+def test_color_transfer_transform_matches_target_covariance():
+    """Test that the color transfer transform maps a whitened tile to target covariance."""
+    random = numpy.random.default_rng(29)
+    tile = random.normal(size=(24, 24, 3)).astype(numpy.float32)
+    tile = tile - tile.mean(axis=(0, 1), keepdims=True)
+    deviation = tile.std(axis=(0, 1), keepdims=True)
+    tile = (tile / deviation).astype(numpy.float32)
+    target = numpy.array([[4.0, 1.5, -0.5], [1.5, 2.0, 0.25], [-0.5, 0.25, 1.0]], dtype=numpy.float32)
+    transform = quilters._color_transfer_transform(tile, target)
+    transformed = tile.reshape(-1, 3) @ transform
+    covariance = (transformed.T @ transformed) / float(transformed.shape[0])
+    expected = target.copy()
+    diagonal = numpy.diag(expected).copy()
+
+    for channel in range(3):
+        if diagonal[channel] < 1.0:
+            scale = 1.0 / numpy.sqrt(max(float(diagonal[channel]), 1e-6))
+            expected[channel, :] *= scale
+            expected[:, channel] *= scale
+
+    expected = expected + numpy.eye(3, dtype=numpy.float32) * 1e-3
+    assert numpy.allclose(covariance, expected, atol=1e-2)
+
+
+def test_natural_blending_options_change_output(tmp_path):
+    """Test that spline blending and vein settings change the blend result."""
+    fragments = tmp_path / "fragments"
+    _write_fragments(fragments, 16, 16, 31)
+    base_settings = {
+        "enabled": True,
+        "output_width": 48,
+        "output_height": 32,
+        "overlap": 8,
+        "candidate_count": 32,
+        "shortlist_count": 4,
+        "top_k": 2,
+        "usage_weight": 0.02,
+        "save_preview": False,
+    }
+    smooth_settings = dict(base_settings)
+    smooth_settings.update({"spline_blend": True, "spline_scale": 2, "vein_weight": 0.5, "cut_vein_weight": 0.5})
+    plain_settings = dict(base_settings)
+    plain_settings.update({"spline_blend": False, "vein_weight": 0.0, "cut_vein_weight": 0.0})
+    smooth_project = _quilt_project(fragments, tmp_path / "smooth", smooth_settings, overrides={"frag_resolution": 16})
+    plain_project = _quilt_project(fragments, tmp_path / "plain", plain_settings, overrides={"frag_resolution": 16})
+    smooth_image = _find_one(smooth_project, "Blended-From-*.png")
+    plain_image = _find_one(plain_project, "Blended-From-*.png")
+
+    with Image.open(smooth_image) as image:
+        smooth_array = numpy.asarray(image.convert("RGB"), dtype=numpy.float32)
+
+    with Image.open(plain_image) as image:
+        plain_array = numpy.asarray(image.convert("RGB"), dtype=numpy.float32)
+
+    assert smooth_array.shape == plain_array.shape == (32, 48, 3)
+    assert not numpy.array_equal(smooth_array, plain_array)
+
+    def seam_gradient(array):
+        """Return the mean horizontal gradient at tile seam columns."""
+        gradient = numpy.abs(numpy.diff(array, axis=1)).mean(axis=(0, 2))
+        seam_columns = [7, 15, 23, 31, 39]
+        return float(gradient[seam_columns].mean())
+
+    assert seam_gradient(smooth_array) <= seam_gradient(plain_array) + 1e-3
 
 
 def test_quilt_assembler_writes_requested_size(tmp_path):
