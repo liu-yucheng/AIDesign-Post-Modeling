@@ -41,6 +41,10 @@
         "allow_flipping": true,
         "allow_rotating": true,
         "feather": true,
+        "vein_weight": 0.5,
+        "cut_vein_weight": 0.5,
+        "spline_blend": true,
+        "spline_scale": 4,
         "png_compress_level": 6,
         "save_preview": true,
         "preview_max_side": 1600,
@@ -63,6 +67,7 @@
         },
         "appearance": {
             "normalize_fragments": true,
+            "covariance_match": true,
             "target_mean": null,
             "target_std": null,
             "reference_image": null

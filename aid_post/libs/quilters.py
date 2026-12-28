@@ -30,6 +30,133 @@ _STRUCTURE_COST_SCALE = 10.0
 _USAGE_PENALTY_SCALE = 1.0
 """Scale factor for the fragment view usage penalty in the exact stage."""
 
+_VEIN_COST_SCALE = 10.0
+"""Scale factor that brings normalized gradient differences to the seam cost range."""
+
+_CUT_GRADIENT_SCALE = 10.0
+"""Scale factor that brings gradient magnitude to the seam cut cost range."""
+
+
+def _box_blur(array, radius):
+    """Blur an array with two separable box filters along the image axes.
+
+    Args:
+        array: float array with image axes at positions -3 width and -2 height,
+            or a float array with height and width axes at positions -2 and -1.
+        radius: positive integer blur radius in pixels.
+
+    Returns:
+        Blurred float32 array with the same shape as the input array.
+    """
+    radius = int(radius)
+    result = numpy.asarray(array, dtype=numpy.float32)
+
+    if radius <= 0:
+        return result.astype(numpy.float32, copy=True)
+
+    window_factor = 1.0 / float(2 * radius + 1)
+
+    if result.ndim >= 3:
+        image_axes = (result.ndim - 3, result.ndim - 2)
+    else:
+        image_axes = (result.ndim - 2, result.ndim - 1)
+
+    for axis in image_axes:
+        values = numpy.ascontiguousarray(numpy.moveaxis(result, axis, 0))
+        length = values.shape[0]
+        tail_shape = values.shape[1:]
+        padded = numpy.empty((length + 2 * radius,) + tail_shape, dtype=numpy.float32)
+        padded[:radius] = values[0]
+        padded[radius : radius + length] = values
+        padded[radius + length :] = values[-1]
+        cumulative = numpy.zeros((length + 2 * radius + 1,) + tail_shape, dtype=numpy.float32)
+        numpy.cumsum(padded, axis=0, dtype=numpy.float32, out=cumulative[1:])
+        summed = cumulative[2 * radius + 1 : 2 * radius + 1 + length] - cumulative[:length]
+        blurred = numpy.ascontiguousarray(summed * window_factor)
+        result = numpy.moveaxis(blurred, 0, axis)
+
+    return result.astype(numpy.float32, copy=False)
+
+
+def _luminance_gradients(image):
+    """Return the luminance gradient along the row and column axes.
+
+    Args:
+        image: float array with channels at the last axis and image axes at -3 and -2.
+
+    Returns:
+        Tuple of row gradient and column gradient arrays without the channel axis.
+    """
+    luminance = numpy.tensordot(image, _LUMINANCE_WEIGHTS, axes=([-1], [0]))
+    row_gradient = numpy.gradient(luminance, axis=-2)
+    column_gradient = numpy.gradient(luminance, axis=-1)
+    return row_gradient.astype(numpy.float32), column_gradient.astype(numpy.float32)
+
+
+def _gradient_magnitude(image):
+    """Return the luminance gradient magnitude of an RGB array.
+
+    Args:
+        image: float array with channels at the last axis.
+
+    Returns:
+        Non-negative gradient magnitude array without the channel axis.
+    """
+    row_gradient, column_gradient = _luminance_gradients(image)
+    return numpy.abs(row_gradient) + numpy.abs(column_gradient)
+
+
+def _covariance_factor(covariance):
+    """Return a lower triangular factor for a regularized color covariance.
+
+    The function factorizes a symmetric covariance matrix after scaling up channels that have
+    variance below one and adding a small diagonal ridge so that the matrix is positive definite.
+
+    Args:
+        covariance: symmetric 3 by 3 covariance array.
+
+    Returns:
+        Lower triangular factor array with shape (3, 3).
+    """
+    matrix = numpy.asarray(covariance, dtype=numpy.float64)
+    matrix = 0.5 * (matrix + matrix.T)
+    diagonal = numpy.diag(matrix).copy()
+    scales = numpy.ones(3, dtype=numpy.float64)
+
+    for channel in range(3):
+        if diagonal[channel] < 1.0:
+            scales[channel] = 1.0 / math.sqrt(max(float(diagonal[channel]), 1e-6))
+
+    matrix = matrix * scales[:, None] * scales[None, :]
+    matrix = matrix + numpy.eye(3, dtype=numpy.float64) * 1e-3
+
+    try:
+        factor = numpy.linalg.cholesky(matrix)
+    except numpy.linalg.LinAlgError:
+        matrix = matrix + numpy.eye(3, dtype=numpy.float64) * 1e-2
+        factor = numpy.linalg.cholesky(matrix)
+
+    return factor.astype(numpy.float32)
+
+
+def _color_transfer_transform(tile, target_covariance):
+    """Compute a linear color transform from a normalized tile to a target covariance.
+
+    Args:
+        tile: normalized float array with shape (height, width, 3).
+        target_covariance: symmetric 3 by 3 target covariance array.
+
+    Returns:
+        Linear transform array with shape (3, 3) that maps row color vectors to the target covariance.
+    """
+    flattened = numpy.asarray(tile, dtype=numpy.float64).reshape(-1, 3)
+    flattened = flattened - flattened.mean(axis=0, keepdims=True)
+    source_covariance = (flattened.T @ flattened) / float(max(flattened.shape[0], 1))
+    source_factor = _covariance_factor(source_covariance).astype(numpy.float64)
+    target_factor = _covariance_factor(target_covariance).astype(numpy.float64)
+    transform = numpy.linalg.solve(source_factor.T, target_factor.T)
+    return transform.astype(numpy.float32)
+
 
 def _apply_transform(array, rotation_count, flip):
     """Apply a dihedral symmetry transform to image data.
@@ -502,9 +629,13 @@ class QuiltAssembler:
 
         guide_height, guide_width = int(array.shape[0]), int(array.shape[1])
         values = array.reshape(-1, 3).astype(numpy.float64)
-        stacked = numpy.concatenate([values, values * values], axis=1)
-        stacked = stacked.reshape(guide_height, guide_width, 6)
-        integral = numpy.zeros((guide_height + 1, guide_width + 1, 6), dtype=numpy.float64)
+        cross_products = numpy.stack(
+            [values[:, 0] * values[:, 1], values[:, 0] * values[:, 2], values[:, 1] * values[:, 2]],
+            axis=1,
+        )
+        stacked = numpy.concatenate([values, values * values, cross_products], axis=1)
+        stacked = stacked.reshape(guide_height, guide_width, 9)
+        integral = numpy.zeros((guide_height + 1, guide_width + 1, 9), dtype=numpy.float64)
         integral[1:, 1:] = stacked.cumsum(axis=0).cumsum(axis=1)
 
         self._guide_array = array
@@ -740,9 +871,13 @@ class QuiltAssembler:
         padded_height = int(padded.shape[0])
         padded_width = int(padded.shape[1])
         values = padded.reshape(-1, 3).astype(numpy.float64)
-        stacked = numpy.concatenate([values, values * values], axis=1)
-        stacked = stacked.reshape(padded_height, padded_width, 6)
-        integral = numpy.zeros((padded_height + 1, padded_width + 1, 6), dtype=numpy.float64)
+        cross_products = numpy.stack(
+            [values[:, 0] * values[:, 1], values[:, 0] * values[:, 2], values[:, 1] * values[:, 2]],
+            axis=1,
+        )
+        stacked = numpy.concatenate([values, values * values, cross_products], axis=1)
+        stacked = stacked.reshape(padded_height, padded_width, 9)
+        integral = numpy.zeros((padded_height + 1, padded_width + 1, 9), dtype=numpy.float64)
         integral[1:, 1:] = stacked.cumsum(axis=0).cumsum(axis=1)
         self._guide_array = padded
         self._guide_integral = integral
@@ -794,21 +929,53 @@ class QuiltAssembler:
         total = integral[bottom, right] - integral[top, right] - integral[bottom, left] + integral[top, left]
         area = float((right - left) * (bottom - top))
         mean = total[:3] / area
-        variance = total[3:] / area - mean * mean
+        variance = total[3:6] / area - mean * mean
         standard = numpy.sqrt(numpy.maximum(variance, 1.0))
         result_mean = mean.astype(numpy.float32)
         result_standard = numpy.maximum(standard, 1.0).astype(numpy.float32)
         return result_mean, result_standard
 
-    def _guide_block_statistics_at(self, x_position, y_position):
-        """Read guide block mean and standard deviation at a canvas position.
+    def _block_covariance_from_bounds(self, left, right, top, bottom):
+        """Compute the guide block three channel color covariance from integral images.
+
+        Args:
+            left: left guide pixel index.
+            right: exclusive right guide pixel index.
+            top: top guide pixel index.
+            bottom: exclusive bottom guide pixel index.
+
+        Returns:
+            Symmetric three by three covariance array with type float32.
+        """
+        integral = self._guide_integral
+        total = integral[bottom, right] - integral[top, right] - integral[bottom, left] + integral[top, left]
+        area = float((right - left) * (bottom - top))
+        mean = total[:3] / area
+        variance = total[3:6] / area - mean * mean
+        cross_red_green = total[6] / area - mean[0] * mean[1]
+        cross_red_blue = total[7] / area - mean[0] * mean[2]
+        cross_green_blue = total[8] / area - mean[1] * mean[2]
+        covariance = numpy.zeros((3, 3), dtype=numpy.float64)
+        covariance[0, 0] = variance[0]
+        covariance[1, 1] = variance[1]
+        covariance[2, 2] = variance[2]
+        covariance[0, 1] = cross_red_green
+        covariance[1, 0] = cross_red_green
+        covariance[0, 2] = cross_red_blue
+        covariance[2, 0] = cross_red_blue
+        covariance[1, 2] = cross_green_blue
+        covariance[2, 1] = cross_green_blue
+        return covariance.astype(numpy.float32)
+
+    def _guide_block_bounds_at(self, x_position, y_position):
+        """Return guide block pixel bounds at a canvas position.
 
         Args:
             x_position: guide sampling origin x in canvas coordinates.
             y_position: guide sampling origin y in canvas coordinates.
 
         Returns:
-            Tuple of mean array and standard deviation array.
+            Tuple of left, right, top, and bottom guide pixel indices.
         """
         guide_width = self._guide_width
         guide_height = self._guide_height
@@ -825,7 +992,38 @@ class QuiltAssembler:
         right = max(left + 1, min(right, guide_width))
         top = max(0, min(top, guide_height - 1))
         bottom = max(top + 1, min(bottom, guide_height))
-        return self._block_statistics_from_bounds(left, right, top, bottom)
+        return left, right, top, bottom
+
+    def _guide_block_bounds(self, tile_x, tile_y):
+        """Return guide block pixel bounds for one tile position.
+
+        Args:
+            tile_x: tile column index.
+            tile_y: tile row index.
+
+        Returns:
+            Tuple of left, right, top, and bottom guide pixel indices.
+        """
+        if self._layout_variation_enabled:
+            x_position, y_position = self._warped_guide_origin(tile_x, tile_y)
+            return self._guide_block_bounds_at(x_position, y_position)
+
+        left, right = self._guide_x_bounds[tile_x]
+        top, bottom = self._guide_y_bounds[tile_y]
+        return left, right, top, bottom
+
+    def _guide_block_statistics_at(self, x_position, y_position):
+        """Read guide block mean and standard deviation at a canvas position.
+
+        Args:
+            x_position: guide sampling origin x in canvas coordinates.
+            y_position: guide sampling origin y in canvas coordinates.
+
+        Returns:
+            Tuple of mean array and standard deviation array.
+        """
+        bounds = self._guide_block_bounds_at(x_position, y_position)
+        return self._block_statistics_from_bounds(*bounds)
 
     def _guide_block_statistics(self, tile_x, tile_y):
         """Read guide block mean and standard deviation via integral images.
@@ -837,13 +1035,21 @@ class QuiltAssembler:
         Returns:
             Tuple of mean array and standard deviation array.
         """
-        if self._layout_variation_enabled:
-            x_position, y_position = self._warped_guide_origin(tile_x, tile_y)
-            return self._guide_block_statistics_at(x_position, y_position)
+        bounds = self._guide_block_bounds(tile_x, tile_y)
+        return self._block_statistics_from_bounds(*bounds)
 
-        left, right = self._guide_x_bounds[tile_x]
-        top, bottom = self._guide_y_bounds[tile_y]
-        return self._block_statistics_from_bounds(left, right, top, bottom)
+    def _guide_block_covariance(self, tile_x, tile_y):
+        """Read the guide block color covariance for one tile position.
+
+        Args:
+            tile_x: tile column index.
+            tile_y: tile row index.
+
+        Returns:
+            Symmetric three by three covariance array with type float32.
+        """
+        bounds = self._guide_block_bounds(tile_x, tile_y)
+        return self._block_covariance_from_bounds(*bounds)
 
     def _guide_patch_from_coordinates(self, x_coords, y_coords):
         """Sample and normalize a guide patch from sampling coordinates.
@@ -979,12 +1185,19 @@ class QuiltAssembler:
             target_mean = self._global_mean
             target_standard = self._global_std
 
+        target_covariance = None
+        use_covariance_match = use_guide_appearance and bool(settings["appearance"]["covariance_match"])
+
+        if use_covariance_match:
+            target_covariance = self._guide_block_covariance(tile_x, tile_y)
+
         views = self._view_transform.shape[0]
         candidate_count = min(int(settings["candidate_count"]), views)
         candidate_count = max(1, candidate_count)
         shortlist_count = max(1, min(int(settings["shortlist_count"]), candidate_count))
         top_k = max(1, int(settings["top_k"]))
         usage_weight = max(0.0, float(settings["usage_weight"]))
+        vein_weight = max(0.0, float(settings["vein_weight"]))
         seam_weight = self._seam_weight
         structure_weight = self._guide_weight if guide_active else 0.0
 
@@ -1052,6 +1265,25 @@ class QuiltAssembler:
             errors = difference.mean(axis=(1, 2, 3))
             exact += seam_weight * errors / _GRAY_LEVEL_SQUARED * _SEAM_COST_SCALE
 
+        if vein_weight > 0.0 and (has_left or has_top):
+            if has_left:
+                existing_strip = (existing[:, :overlap, :] - target_mean) / target_standard
+                existing_row, existing_column = _luminance_gradients(existing_strip)
+                candidate_strip = normalized_views[:, :, :overlap, :]
+                row_gradient, column_gradient = _luminance_gradients(candidate_strip)
+                row_error = numpy.square(row_gradient - existing_row[None, :, :]).mean(axis=(1, 2))
+                column_error = numpy.square(column_gradient - existing_column[None, :, :]).mean(axis=(1, 2))
+                exact += vein_weight * _VEIN_COST_SCALE * (row_error + column_error)
+
+            if has_top:
+                existing_strip = (existing[:overlap, :, :] - target_mean) / target_standard
+                existing_row, existing_column = _luminance_gradients(existing_strip)
+                candidate_strip = normalized_views[:, :overlap, :, :]
+                row_gradient, column_gradient = _luminance_gradients(candidate_strip)
+                row_error = numpy.square(row_gradient - existing_row[None, :, :]).mean(axis=(1, 2))
+                column_error = numpy.square(column_gradient - existing_column[None, :, :]).mean(axis=(1, 2))
+                exact += vein_weight * _VEIN_COST_SCALE * (row_error + column_error)
+
         if guide_patch is not None:
             descriptor = self._patch_descriptor[shortlist]
             distances = (
@@ -1080,7 +1312,16 @@ class QuiltAssembler:
         view_index = int(shortlist[chosen])
         self._usage[view_index] += 1
         chosen_tile = normalized_views[chosen]
-        tile = numpy.clip(chosen_tile * target_standard + target_mean, 0.0, 255.0)
+
+        if target_covariance is not None:
+            transform = _color_transfer_transform(chosen_tile, target_covariance)
+            flattened = chosen_tile.reshape(-1, 3)
+            flattened = flattened - flattened.mean(axis=0, keepdims=True)
+            rendered = flattened @ transform + target_mean
+            tile = numpy.clip(rendered.reshape(chosen_tile.shape), 0.0, 255.0)
+        else:
+            tile = numpy.clip(chosen_tile * target_standard + target_mean, 0.0, 255.0)
+
         return tile, view_index
 
     def _composite_tile(self, buffer, tile_x, tile_y, tile):
@@ -1108,11 +1349,18 @@ class QuiltAssembler:
         column_indices = indices[None, :]
         valid = numpy.zeros((tile_size, tile_size), dtype=bool)
         override = numpy.zeros((tile_size, tile_size), dtype=bool)
+        cut_vein_weight = max(0.0, float(self._settings["cut_vein_weight"]))
 
         if tile_x > 0:
             valid[:, :overlap] = True
             difference = existing[:, :overlap, :] - tile[:, :overlap, :]
             error = (difference * difference).mean(axis=2)
+
+            if cut_vein_weight > 0.0:
+                edge_strength = _gradient_magnitude(existing[:, :overlap, :])
+                edge_strength = edge_strength + _gradient_magnitude(tile[:, :overlap, :])
+                error = error + cut_vein_weight * _CUT_GRADIENT_SCALE * edge_strength
+
             cut = _vertical_cut(error)
             override |= (column_indices >= cut[:, None]) & (column_indices < overlap)
 
@@ -1120,12 +1368,37 @@ class QuiltAssembler:
             valid[:overlap, :] = True
             difference = existing[:overlap, :, :] - tile[:overlap, :, :]
             error = (difference * difference).mean(axis=2)
+
+            if cut_vein_weight > 0.0:
+                edge_strength = _gradient_magnitude(existing[:overlap, :, :])
+                edge_strength = edge_strength + _gradient_magnitude(tile[:overlap, :, :])
+                error = error + cut_vein_weight * _CUT_GRADIENT_SCALE * edge_strength
+
             cut = _vertical_cut(error.T)
             override |= (row_indices >= cut[None, :]) & (row_indices < overlap)
 
         override |= ~valid
+        feather_enabled = bool(self._settings["feather"])
+        spline_enabled = bool(self._settings["spline_blend"])
 
-        if bool(self._settings["feather"]):
+        if feather_enabled and spline_enabled:
+            alpha = _smooth_mask(override)
+            maximum_radius = max(1, overlap // 2)
+            radius = max(1, min(int(self._settings["spline_scale"]), maximum_radius))
+            tile_low = _box_blur(tile, radius)
+            existing_low = _box_blur(existing, radius)
+            tile_high = tile - tile_low
+            existing_high = existing - existing_low
+            alpha_low = _box_blur(alpha, radius)[:, :, None]
+            alpha_high = alpha[:, :, None]
+            blended = (
+                alpha_low * tile_low
+                + (1.0 - alpha_low) * existing_low
+                + alpha_high * tile_high
+                + (1.0 - alpha_high) * existing_high
+            )
+            region[:] = blended
+        elif feather_enabled:
             alpha = _smooth_mask(override)
             blended = alpha[:, :, None] * tile + (1.0 - alpha[:, :, None]) * existing
             region[:] = blended
