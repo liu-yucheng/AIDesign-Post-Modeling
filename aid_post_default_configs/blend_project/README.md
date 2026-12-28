@@ -71,6 +71,10 @@ Configuration item descriptions are listed below.
   - `allow_flipping`. Whether to enable horizontal flip variants. Type `bool`.
   - `allow_rotating`. Whether to enable quarter turn rotation variants. Type `bool`.
   - `feather`. Whether to smooth the minimum error cut mask. Type `bool`.
+  - `vein_weight`. Weight of the luminance gradient continuity across each overlap seam. Type `float`. Range [0, ).
+  - `cut_vein_weight`. Weight of the gradient penalty for the minimum error cut path. Type `float`. Range [0, ).
+  - `spline_blend`. Whether to use the multiresolution spline blend for the overlap bands. Type `bool`.
+  - `spline_scale`. Blur radius in pixels for the low-frequency spline band. Type `int`. Range [1, 64].
   - `png_compress_level`. Output Portable Network Graphics compression level. Type `int`. Range [0, 9].
   - `save_preview`. Whether to save the downsampled preview image. Type `bool`.
   - `preview_max_side`. Maximum preview side length in pixels. Type `int`. Range [64, ).
@@ -91,6 +95,7 @@ Configuration item descriptions are listed below.
       - `seed_offset`. Seed offset for the layout variation field. Type `int`. Range [0, ).
   - `appearance`. Appearance calibration configuration. Type `dict`.
     - `normalize_fragments`. Whether to normalize each fragment to a unit luminance contrast pattern. Type `bool`.
+    - `covariance_match`. Whether to transfer the guide block color covariance to each tile. Type `bool`.
     - `target_mean`. Optional three channel target mean or `null`. Type `typing.Union[list[float], None]`.
     - `target_std`. Optional three channel target standard deviation or `null`. Type `typing.Union[list[float], None]`.
     - `reference_image`. Optional reference image path for target statistics or `null`. Type `typing.Union[str, None]`.

@@ -83,6 +83,10 @@ The configuration fields are:
 - `usage_weight` penalizes repeated use of one fragment view.
 - `allow_flipping` and `allow_rotating` enable the dihedral transform set.
 - `feather` smooths the minimum error cut mask.
+- `vein_weight` weights the luminance gradient continuity across each overlap seam.
+- `cut_vein_weight` weights the gradient penalty that steers the cut path along low-gradient paths.
+- `spline_blend` enables multiresolution spline fusion of the overlap bands.
+- `spline_scale` is the blur radius in pixels for the low-frequency spline band.
 - `png_compress_level` sets the Portable Network Graphics compression level from 0 to 9.
 - `save_preview` and `preview_max_side` control the downsampled preview image.
 - `guide` holds the optional guide configuration.
@@ -102,6 +106,7 @@ The configuration fields are:
     - `seed_offset` is the seed offset for the layout variation field.
 - `appearance` holds the appearance calibration configuration.
   - `normalize_fragments` normalizes each fragment to a unit luminance contrast pattern.
+  - `covariance_match` transfers the guide block three channel color covariance to each tile.
   - `target_mean` and `target_std` are optional three channel target statistics.
   - `reference_image` is an optional image path for target statistics.
 
@@ -114,7 +119,15 @@ same as the guide.
 The guide image receives reflected padding before the displaced lookup, so the border regions keep valid micro texture
 without clamping streaks.
 The session selects fragments that match the guide structure and the neighbor overlap.
+The overlap match includes luminance gradient continuity at the seam, so mineral veins can continue from one tile
+to the next.
 The session joins neighboring fragments with minimum error cuts.
+The cut path receives a gradient penalty, so the cut prefers low-gradient paths instead of slicing strong veins.
+The session blends the overlap bands with a multiresolution spline.
+The wide low-frequency band blends gradual tone and cloudiness changes, and the narrow high-frequency band keeps
+sharp vein detail.
+The guide block color covariance steers the channel mixing of each tile, so the color correlation of the mineral
+palette stays consistent with the guide.
 The session writes the quilt output as `Blended-From-<source>-Time-<time>.png`.
 The session writes the preview as `Preview-From-<source>-Time-<time>.png`.
 The session writes the report as `Quilt-Report-From-<source>-Time-<time>.json`.

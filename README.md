@@ -77,8 +77,12 @@ reset:
 - Normalizes fragment contrast and transfers guide block statistics to each fragment.
 - Adds a seeded smooth layout variation so the macro layout differs slightly from the guide while local micro
   statistics and structure stay matched to the guide.
-- Selects fragments by overlap seam match, guide structure match, and usage balance.
-- Joins neighboring fragments with minimum error cuts and optional mask feathering.
+- Selects fragments by overlap seam match, guide structure match, vein continuity match, and usage balance.
+- Joins neighboring fragments with minimum error cuts that route along low-gradient paths and optional mask feathering.
+- Fuses overlap seams with a multiresolution spline blend that spreads low-frequency tone changes and keeps
+  high-frequency vein detail crisp.
+- Transfers the guide block color covariance to each fragment so that the natural mineral color correlations stay
+  intact.
 - Streams very large Portable Network Graphics outputs with bounded memory use.
 - Writes a preview image and a JSON report that records size, timing, and statistics.
 
