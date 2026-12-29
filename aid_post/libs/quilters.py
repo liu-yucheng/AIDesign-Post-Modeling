@@ -351,6 +351,8 @@ class QuiltAssembler:
         self._guide_original_width = None
         self._guide_original_height = None
         self._guide_original_array = None
+        self._guide_period_x = None
+        self._guide_period_y = None
         self._guide_scale_x = None
         self._guide_scale_y = None
         self._guide_pad_x = 0
@@ -597,8 +599,47 @@ class QuiltAssembler:
             f"Global appearance target:  Mean: {target_mean.tolist()}  Standard deviation: {target_std.tolist()}"
         )
 
+    @staticmethod
+    def _build_mosaic(array):
+        """Build a seamless mirrored two by two periodic mosaic of an image array.
+
+        Args:
+            array: float array with shape (height, width, 3).
+
+        Returns:
+            Mirrored mosaic array with shape (2 * height, 2 * width, 3).
+        """
+        vertical_flip = numpy.flip(array, axis=0)
+        horizontal_flip = numpy.flip(array, axis=1)
+        both_flip = numpy.flip(vertical_flip, axis=1)
+        top = numpy.concatenate([array, horizontal_flip], axis=1)
+        bottom = numpy.concatenate([vertical_flip, both_flip], axis=1)
+        return numpy.concatenate([top, bottom], axis=0)
+
+    @staticmethod
+    def _build_guide_integral(array):
+        """Build a nine channel integral image for guide block statistics.
+
+        Args:
+            array: float array with shape (height, width, 3).
+
+        Returns:
+            Integral array with shape (height + 1, width + 1, 9) and type float64.
+        """
+        height, width = int(array.shape[0]), int(array.shape[1])
+        values = array.reshape(-1, 3).astype(numpy.float64)
+        cross_products = numpy.stack(
+            [values[:, 0] * values[:, 1], values[:, 0] * values[:, 2], values[:, 1] * values[:, 2]],
+            axis=1,
+        )
+        stacked = numpy.concatenate([values, values * values, cross_products], axis=1)
+        stacked = stacked.reshape(height, width, 9)
+        integral = numpy.zeros((height + 1, width + 1, 9), dtype=numpy.float64)
+        integral[1:, 1:] = stacked.cumsum(axis=0).cumsum(axis=1)
+        return integral
+
     def _prepare_guide(self):
-        """Load the optional guide image and build its integral images."""
+        """Load the optional guide image and build its periodic mosaic tables."""
         guide_settings = self._settings["guide"]
         self._guide_weight = float(guide_settings["structure_weight"])
         self._seam_weight = float(guide_settings["seam_weight"])
@@ -620,33 +661,24 @@ class QuiltAssembler:
 
         with _Image.open(str(resolved_path)) as image:
             converted = image.convert("RGB")
-            maximum_side = int(guide_settings["max_guide_side"])
-
-            if max(converted.size) > maximum_side:
-                converted.thumbnail((maximum_side, maximum_side), resample=_Image.LANCZOS)
-
             array = numpy.asarray(converted, dtype=numpy.float32)
 
         guide_height, guide_width = int(array.shape[0]), int(array.shape[1])
-        values = array.reshape(-1, 3).astype(numpy.float64)
-        cross_products = numpy.stack(
-            [values[:, 0] * values[:, 1], values[:, 0] * values[:, 2], values[:, 1] * values[:, 2]],
-            axis=1,
-        )
-        stacked = numpy.concatenate([values, values * values, cross_products], axis=1)
-        stacked = stacked.reshape(guide_height, guide_width, 9)
-        integral = numpy.zeros((guide_height + 1, guide_width + 1, 9), dtype=numpy.float64)
-        integral[1:, 1:] = stacked.cumsum(axis=0).cumsum(axis=1)
+        mosaic = self._build_mosaic(array)
+        integral = self._build_guide_integral(mosaic)
+        period_y, period_x = int(mosaic.shape[0]), int(mosaic.shape[1])
 
-        self._guide_array = array
+        self._guide_array = mosaic
         self._guide_integral = integral
-        self._guide_width = guide_width
-        self._guide_height = guide_height
+        self._guide_width = period_x
+        self._guide_height = period_y
+        self._guide_period_x = period_x
+        self._guide_period_y = period_y
         self._guide_original_width = guide_width
         self._guide_original_height = guide_height
         self._guide_original_array = array
-        self._guide_scale_x = guide_width / float(self._canvas_width)
-        self._guide_scale_y = guide_height / float(self._canvas_height)
+        self._guide_scale_x = 1.0
+        self._guide_scale_y = 1.0
         self._guide_pad_x = 0
         self._guide_pad_y = 0
         self._guide_enabled = True
@@ -663,6 +695,8 @@ class QuiltAssembler:
 
         info = (
             f"Quilt guide:  Image: {image_path}  Width: {guide_width}  Height: {guide_height}\n"
+            f"  Pixel scale: 1 guide pixel = 1 synthesized pixel"
+            f"  Periodic mosaic: {period_x} x {period_y}\n"
             f"  Structure weight: {self._guide_weight}  Seam weight: {self._seam_weight}\n"
             f"  Patch grid: {grid}  Seam grid: {self._seam_grid}"
         )
@@ -754,18 +788,9 @@ class QuiltAssembler:
         self._log(info)
 
     def _prepare_guide_tables(self):
-        """Precompute guide sampling and block bounds for every tile index."""
-        guide_width = self._guide_width
-        guide_height = self._guide_height
+        """Precompute guide block bounds for every tile index at equal pixel scale."""
         tile_size = self._tile_size
         step = self._step
-        canvas_width = float(self._canvas_width)
-        canvas_height = float(self._canvas_height)
-        grid = self._guide_grid
-        centers = (numpy.arange(grid, dtype=numpy.float32) + 0.5) / float(grid)
-        x_scale = guide_width / canvas_width
-        y_scale = guide_height / canvas_height
-
         self._guide_x_low = []
         self._guide_x_high = []
         self._guide_x_fraction = []
@@ -773,16 +798,8 @@ class QuiltAssembler:
 
         for tile_x in range(self._x_count):
             x_position = tile_x * step
-            x_coords = (x_position + centers * tile_size) * x_scale - 0.5
-            x_coords = numpy.clip(x_coords, 0.0, guide_width - 1.0)
-            low = numpy.floor(x_coords).astype(numpy.int32)
-            self._guide_x_low.append(low)
-            self._guide_x_high.append(numpy.minimum(low + 1, guide_width - 1))
-            self._guide_x_fraction.append((x_coords - low)[None, :, None])
-            left = int(math.floor(x_position * x_scale))
-            right = int(math.ceil((x_position + tile_size) * x_scale))
-            left = max(0, min(left, guide_width - 1))
-            right = max(left + 1, min(right, guide_width))
+            left = int(math.floor(x_position))
+            right = int(math.ceil(x_position + tile_size))
             self._guide_x_bounds.append((left, right))
 
         self._guide_y_low = []
@@ -792,16 +809,8 @@ class QuiltAssembler:
 
         for tile_y in range(self._y_count):
             y_position = tile_y * step
-            y_coords = (y_position + centers * tile_size) * y_scale - 0.5
-            y_coords = numpy.clip(y_coords, 0.0, guide_height - 1.0)
-            low = numpy.floor(y_coords).astype(numpy.int32)
-            self._guide_y_low.append(low)
-            self._guide_y_high.append(numpy.minimum(low + 1, guide_height - 1))
-            self._guide_y_fraction.append((y_coords - low)[:, None, None])
-            top = int(math.floor(y_position * y_scale))
-            bottom = int(math.ceil((y_position + tile_size) * y_scale))
-            top = max(0, min(top, guide_height - 1))
-            bottom = max(top + 1, min(bottom, guide_height))
+            top = int(math.floor(y_position))
+            bottom = int(math.ceil(y_position + tile_size))
             self._guide_y_bounds.append((top, bottom))
 
     def _prepare_layout_variation(self):
@@ -817,8 +826,10 @@ class QuiltAssembler:
         self._layout_variation_enabled = enabled
 
         if not enabled:
-            self._layout_warp_x = None
-            self._layout_warp_y = None
+            self._layout_warp_x = numpy.zeros((self._y_count, self._x_count), dtype=numpy.float64)
+            self._layout_warp_y = numpy.zeros((self._y_count, self._x_count), dtype=numpy.float64)
+            self._guide_pad_x = 0
+            self._guide_pad_y = 0
             return
 
         amplitude = float(settings["amplitude"])
@@ -861,35 +872,13 @@ class QuiltAssembler:
         self._layout_warp_y = warp_fields[1].astype(numpy.float64)
         max_x = float(numpy.abs(self._layout_warp_x).max())
         max_y = float(numpy.abs(self._layout_warp_y).max())
-        pad_x = int(math.ceil(max_x * float(self._guide_scale_x))) + 2
-        pad_y = int(math.ceil(max_y * float(self._guide_scale_y))) + 2
-        padded = numpy.pad(
-            self._guide_original_array,
-            ((pad_y, pad_y), (pad_x, pad_x), (0, 0)),
-            mode="reflect",
-        )
-        padded_height = int(padded.shape[0])
-        padded_width = int(padded.shape[1])
-        values = padded.reshape(-1, 3).astype(numpy.float64)
-        cross_products = numpy.stack(
-            [values[:, 0] * values[:, 1], values[:, 0] * values[:, 2], values[:, 1] * values[:, 2]],
-            axis=1,
-        )
-        stacked = numpy.concatenate([values, values * values, cross_products], axis=1)
-        stacked = stacked.reshape(padded_height, padded_width, 9)
-        integral = numpy.zeros((padded_height + 1, padded_width + 1, 9), dtype=numpy.float64)
-        integral[1:, 1:] = stacked.cumsum(axis=0).cumsum(axis=1)
-        self._guide_array = padded
-        self._guide_integral = integral
-        self._guide_pad_x = pad_x
-        self._guide_pad_y = pad_y
-        self._guide_width = padded_width
-        self._guide_height = padded_height
+        self._guide_pad_x = 0
+        self._guide_pad_y = 0
         info = (
             f"Guide layout variation:  Amplitude: {amplitude}  Wavelength: {wavelength}"
             f"  Shift X: {shift_x}  Shift Y: {shift_y}  Modes: {mode_count}\n"
             f"  Maximum displacement pixels:  X: {max_x:.1f}  Y: {max_y:.1f}\n"
-            f"  Reflected guide padding pixels:  X: {pad_x}  Y: {pad_y}"
+            f"  Guide field: periodic mirrored mosaic at pixel scale 1.0"
         )
         self._log(info)
 
@@ -913,8 +902,59 @@ class QuiltAssembler:
         max_y = float(self._canvas_height - self._tile_size) + pad_canvas_y
         return min(max(x_position, min_x), max_x), min(max(y_position, min_y), max_y)
 
+    def _periodic_moments(self, left, right, top, bottom):
+        """Sum guide moments over a periodic mirrored guide block.
+
+        Args:
+            left: left guide coordinate in pixels.
+            right: exclusive right guide coordinate in pixels.
+            top: top guide coordinate in pixels.
+            bottom: exclusive bottom guide coordinate in pixels.
+
+        Returns:
+            Tuple of the nine moment totals and the covered area.
+        """
+        integral = self._guide_integral
+        period_x = int(self._guide_period_x)
+        period_y = int(self._guide_period_y)
+        total = numpy.zeros(9, dtype=numpy.float64)
+        area = 0.0
+        x_start = int(left)
+        right = int(right)
+        top = int(top)
+        bottom = int(bottom)
+
+        while x_start < right:
+            x_period = int(math.floor(x_start / float(period_x)))
+            x_end = min(right, (x_period + 1) * period_x)
+            x_low = x_start - x_period * period_x
+            x_high = x_end - x_period * period_x
+            y_start = top
+
+            while y_start < bottom:
+                y_period = int(math.floor(y_start / float(period_y)))
+                y_end = min(bottom, (y_period + 1) * period_y)
+                y_low = y_start - y_period * period_y
+                y_high = y_end - y_period * period_y
+                moment = (
+                    integral[y_high, x_high]
+                    - integral[y_low, x_high]
+                    - integral[y_high, x_low]
+                    + integral[y_low, x_low]
+                )
+                total += moment
+                area += float((x_high - x_low) * (y_high - y_low))
+                y_start = y_end
+
+            x_start = x_end
+
+        if area <= 0.0:
+            area = 1.0
+
+        return total, area
+
     def _block_statistics_from_bounds(self, left, right, top, bottom):
-        """Compute guide block mean and standard deviation from integral images.
+        """Compute guide block mean and standard deviation from the periodic guide.
 
         Args:
             left: left guide pixel index.
@@ -925,9 +965,7 @@ class QuiltAssembler:
         Returns:
             Tuple of mean array and standard deviation array.
         """
-        integral = self._guide_integral
-        total = integral[bottom, right] - integral[top, right] - integral[bottom, left] + integral[top, left]
-        area = float((right - left) * (bottom - top))
+        total, area = self._periodic_moments(left, right, top, bottom)
         mean = total[:3] / area
         variance = total[3:6] / area - mean * mean
         standard = numpy.sqrt(numpy.maximum(variance, 1.0))
@@ -936,7 +974,7 @@ class QuiltAssembler:
         return result_mean, result_standard
 
     def _block_covariance_from_bounds(self, left, right, top, bottom):
-        """Compute the guide block three channel color covariance from integral images.
+        """Compute the guide block three channel color covariance from the periodic guide.
 
         Args:
             left: left guide pixel index.
@@ -947,9 +985,7 @@ class QuiltAssembler:
         Returns:
             Symmetric three by three covariance array with type float32.
         """
-        integral = self._guide_integral
-        total = integral[bottom, right] - integral[top, right] - integral[bottom, left] + integral[top, left]
-        area = float((right - left) * (bottom - top))
+        total, area = self._periodic_moments(left, right, top, bottom)
         mean = total[:3] / area
         variance = total[3:6] / area - mean * mean
         cross_red_green = total[6] / area - mean[0] * mean[1]
@@ -968,7 +1004,7 @@ class QuiltAssembler:
         return covariance.astype(numpy.float32)
 
     def _guide_block_bounds_at(self, x_position, y_position):
-        """Return guide block pixel bounds at a canvas position.
+        """Return guide block pixel bounds at a canvas position at pixel scale one.
 
         Args:
             x_position: guide sampling origin x in canvas coordinates.
@@ -977,21 +1013,11 @@ class QuiltAssembler:
         Returns:
             Tuple of left, right, top, and bottom guide pixel indices.
         """
-        guide_width = self._guide_width
-        guide_height = self._guide_height
         tile_size = self._tile_size
-        scale_x = float(self._guide_scale_x)
-        scale_y = float(self._guide_scale_y)
-        pad_x = float(self._guide_pad_x)
-        pad_y = float(self._guide_pad_y)
-        left = int(math.floor(pad_x + x_position * scale_x))
-        right = int(math.ceil(pad_x + (x_position + tile_size) * scale_x))
-        top = int(math.floor(pad_y + y_position * scale_y))
-        bottom = int(math.ceil(pad_y + (y_position + tile_size) * scale_y))
-        left = max(0, min(left, guide_width - 1))
-        right = max(left + 1, min(right, guide_width))
-        top = max(0, min(top, guide_height - 1))
-        bottom = max(top + 1, min(bottom, guide_height))
+        left = int(math.floor(x_position))
+        right = int(math.ceil(x_position + tile_size))
+        top = int(math.floor(y_position))
+        bottom = int(math.ceil(y_position + tile_size))
         return left, right, top, bottom
 
     def _guide_block_bounds(self, tile_x, tile_y):
@@ -1052,7 +1078,7 @@ class QuiltAssembler:
         return self._block_covariance_from_bounds(*bounds)
 
     def _guide_patch_from_coordinates(self, x_coords, y_coords):
-        """Sample and normalize a guide patch from sampling coordinates.
+        """Sample and normalize a guide patch from pixel scale one sampling coordinates.
 
         Args:
             x_coords: guide x sampling coordinates for each patch column.
@@ -1061,16 +1087,18 @@ class QuiltAssembler:
         Returns:
             Flattened normalized patch array.
         """
-        guide_width = self._guide_width
-        guide_height = self._guide_height
-        x_coords = numpy.clip(x_coords, 0.0, guide_width - 1.0)
-        y_coords = numpy.clip(y_coords, 0.0, guide_height - 1.0)
-        x_low = numpy.floor(x_coords).astype(numpy.int32)
-        y_low = numpy.floor(y_coords).astype(numpy.int32)
-        x_high = numpy.minimum(x_low + 1, guide_width - 1)
-        y_high = numpy.minimum(y_low + 1, guide_height - 1)
-        x_fraction = (x_coords - x_low)[None, :, None]
-        y_fraction = (y_coords - y_low)[:, None, None]
+        guide_width = int(self._guide_width)
+        guide_height = int(self._guide_height)
+        x_values = numpy.asarray(x_coords, dtype=numpy.float64)
+        y_values = numpy.asarray(y_coords, dtype=numpy.float64)
+        x_low_raw = numpy.floor(x_values).astype(numpy.int64)
+        y_low_raw = numpy.floor(y_values).astype(numpy.int64)
+        x_fraction = (x_values - x_low_raw)[None, :, None]
+        y_fraction = (y_values - y_low_raw)[:, None, None]
+        x_low = numpy.mod(x_low_raw, guide_width)
+        y_low = numpy.mod(y_low_raw, guide_height)
+        x_high = numpy.mod(x_low + 1, guide_width)
+        y_high = numpy.mod(y_low + 1, guide_height)
         guide = self._guide_array
         patch = (
             guide[numpy.ix_(y_low, x_low)] * (1.0 - y_fraction) * (1.0 - x_fraction)
@@ -1084,7 +1112,7 @@ class QuiltAssembler:
         return normalized.astype(numpy.float32).reshape(-1)
 
     def _guide_patch_at(self, x_position, y_position):
-        """Sample the normalized guide patch at a canvas position.
+        """Sample the normalized guide patch at a canvas position at pixel scale one.
 
         Args:
             x_position: guide sampling origin x in canvas coordinates.
@@ -1096,12 +1124,8 @@ class QuiltAssembler:
         grid = self._guide_grid
         tile_size = self._tile_size
         centers = (numpy.arange(grid, dtype=numpy.float32) + 0.5) / float(grid)
-        x_scale = float(self._guide_scale_x)
-        y_scale = float(self._guide_scale_y)
-        pad_x = float(self._guide_pad_x)
-        pad_y = float(self._guide_pad_y)
-        x_coords = pad_x + (x_position + centers * tile_size) * x_scale - 0.5
-        y_coords = pad_y + (y_position + centers * tile_size) * y_scale - 0.5
+        x_coords = x_position + centers * tile_size - 0.5
+        y_coords = y_position + centers * tile_size - 0.5
         return self._guide_patch_from_coordinates(x_coords, y_coords)
 
     def _guide_patch(self, tile_x, tile_y):
@@ -1118,23 +1142,9 @@ class QuiltAssembler:
             x_position, y_position = self._warped_guide_origin(tile_x, tile_y)
             return self._guide_patch_at(x_position, y_position)
 
-        x_low = self._guide_x_low[tile_x]
-        x_high = self._guide_x_high[tile_x]
-        x_fraction = self._guide_x_fraction[tile_x]
-        y_low = self._guide_y_low[tile_y]
-        y_high = self._guide_y_high[tile_y]
-        y_fraction = self._guide_y_fraction[tile_y]
-        guide = self._guide_array
-        patch = (
-            guide[numpy.ix_(y_low, x_low)] * (1.0 - y_fraction) * (1.0 - x_fraction)
-            + guide[numpy.ix_(y_low, x_high)] * (1.0 - y_fraction) * x_fraction
-            + guide[numpy.ix_(y_high, x_low)] * y_fraction * (1.0 - x_fraction)
-            + guide[numpy.ix_(y_high, x_high)] * y_fraction * x_fraction
-        )
-        luminance = patch @ _LUMINANCE_WEIGHTS
-        luminance_std = max(float(luminance.std()), 1.0)
-        normalized = (patch - float(luminance.mean())) / luminance_std
-        return normalized.astype(numpy.float32).reshape(-1)
+        x_position = float(tile_x * self._step)
+        y_position = float(tile_y * self._step)
+        return self._guide_patch_at(x_position, y_position)
 
     def _coarse_context(self, context, axis):
         """Downsample one normalized overlap context strip.
@@ -1416,12 +1426,59 @@ class QuiltAssembler:
         self._prepared = True
         self._log(f"Completed quilt preparation in {time.time() - started:.2f} seconds")
 
-    def _emit_rows(self, writer, preview, rows, global_start):
+    def _sample_guide_comparison_panel(self, width, height, output_width, output_height, crop_x, crop_y, scale):
+        """Sample the periodic guide at the comparison resolution aligned with the output crop.
+
+        Args:
+            width: comparison panel width in pixels.
+            height: comparison panel height in pixels.
+            output_width: synthesized output width in pixels.
+            output_height: synthesized output height in pixels.
+            crop_x: canvas x crop offset of the synthesized output.
+            crop_y: canvas y crop offset of the synthesized output.
+            scale: integer downscale factor of the comparison panel.
+
+        Returns:
+            Guide panel array with shape (height, width, 3) and type uint8.
+        """
+        guide = self._guide_array
+        period_x = int(self._guide_period_x)
+        period_y = int(self._guide_period_y)
+        _ = output_width, output_height
+        x_coords = float(crop_x) + (numpy.arange(width, dtype=numpy.float64) + 0.5) * float(scale) - 0.5
+        x_low_raw = numpy.floor(x_coords).astype(numpy.int64)
+        x_fraction = (x_coords - x_low_raw)[None, :, None]
+        x_low = numpy.mod(x_low_raw, period_x)
+        x_high = numpy.mod(x_low + 1, period_x)
+        result = numpy.empty((height, width, 3), dtype=numpy.float32)
+        chunk_size = 64
+
+        for row_start in range(0, height, chunk_size):
+            row_end = min(height, row_start + chunk_size)
+            y_coords = (
+                float(crop_y) + (numpy.arange(row_start, row_end, dtype=numpy.float64) + 0.5) * float(scale) - 0.5
+            )
+            y_low_raw = numpy.floor(y_coords).astype(numpy.int64)
+            y_fraction = (y_coords - y_low_raw)[:, None, None]
+            y_low = numpy.mod(y_low_raw, period_y)
+            y_high = numpy.mod(y_low + 1, period_y)
+            patch = (
+                guide[numpy.ix_(y_low, x_low)] * (1.0 - y_fraction) * (1.0 - x_fraction)
+                + guide[numpy.ix_(y_low, x_high)] * (1.0 - y_fraction) * x_fraction
+                + guide[numpy.ix_(y_high, x_low)] * y_fraction * (1.0 - x_fraction)
+                + guide[numpy.ix_(y_high, x_high)] * y_fraction * x_fraction
+            )
+            result[row_start:row_end] = patch
+
+        return numpy.clip(numpy.rint(result), 0, 255).astype(numpy.uint8)
+
+    def _emit_rows(self, writer, preview, comparison, rows, global_start):
         """Emit final canvas rows through the crop window.
 
         Args:
             writer: streaming Portable Network Graphics writer.
             preview: preview accumulator or None.
+            comparison: comparison accumulator or None.
             rows: canvas rows array before the crop.
             global_start: global canvas row index of the first row.
         """
@@ -1447,6 +1504,9 @@ class QuiltAssembler:
 
         if preview is not None:
             preview.add_rows(start - window_start, output_rows)
+
+        if comparison is not None:
+            comparison.add_rows(start - window_start, output_rows)
 
     def run(self):
         """Run the quilting assembly and write the output image.
@@ -1477,6 +1537,8 @@ class QuiltAssembler:
         image_path = pathlib.Path(str(self._project_path)) / image_name
         preview_name = f"Preview-{base_name}.png"
         preview_path = pathlib.Path(str(self._project_path)) / preview_name
+        comparison_name = f"Comparison-{base_name}.png"
+        comparison_path = pathlib.Path(str(self._project_path)) / comparison_name
         report_name = f"Quilt-Report-{base_name}.json"
         report_path = pathlib.Path(str(self._project_path)) / report_name
 
@@ -1484,6 +1546,20 @@ class QuiltAssembler:
 
         if bool(settings["save_preview"]):
             preview = _PreviewAccumulator(output_width, output_height, int(settings["preview_max_side"]))
+
+        comparison = None
+        save_comparison = bool(settings.get("save_comparison", True))
+
+        if save_comparison and self._guide_enabled:
+            comparison_limit = int(settings["comparison_max_side"])
+            preview_limit = int(settings["preview_max_side"])
+            maximum_output_side = max(int(output_width), int(output_height))
+            upper_side = max(preview_limit + 1, (maximum_output_side - 1) // 2)
+            comparison_limit = min(comparison_limit, upper_side)
+            comparison_limit = max(1, comparison_limit)
+            comparison = _PreviewAccumulator(output_width, output_height, comparison_limit)
+        elif save_comparison and not self._guide_enabled:
+            self._log("Quilt comparison skipped because the guide is disabled")
 
         buffer = numpy.zeros((tile_size, canvas_width, 3), dtype=numpy.float32)
         layout_lines = []
@@ -1519,7 +1595,7 @@ class QuiltAssembler:
                 else:
                     emit_count = tile_size
 
-                self._emit_rows(writer, preview, buffer[:emit_count].copy(), tile_y * step)
+                self._emit_rows(writer, preview, comparison, buffer[:emit_count].copy(), tile_y * step)
 
                 if tile_y + 1 < y_count:
                     remaining = tile_size - step
@@ -1541,6 +1617,23 @@ class QuiltAssembler:
             preview_image = _Image.fromarray(preview.get_array(), mode="RGB")
             preview_image.save(preview_path, optimize=True)
             self._log(f"Saved quilt preview at: {preview_path}")
+
+        if comparison is not None:
+            generated_panel = comparison.get_array()
+            panel_height, panel_width = int(generated_panel.shape[0]), int(generated_panel.shape[1])
+            guide_panel = self._sample_guide_comparison_panel(
+                panel_width,
+                panel_height,
+                output_width,
+                output_height,
+                self._crop_x,
+                self._crop_y,
+                comparison._scale,
+            )
+            combined = numpy.concatenate([generated_panel, guide_panel], axis=1)
+            comparison_image = _Image.fromarray(combined, mode="RGB")
+            comparison_image.save(comparison_path, optimize=True)
+            self._log(f"Saved quilt comparison at: {comparison_path}")
 
         if record_layout:
             layout_path = pathlib.Path(str(self._project_path)) / f"Tile-Layout-{base_name}.txt"
@@ -1572,6 +1665,9 @@ class QuiltAssembler:
                 "enabled": self._guide_enabled,
                 "width": self._guide_original_width,
                 "height": self._guide_original_height,
+                "pixel_scale": 1.0,
+                "periodic_mosaic_width": self._guide_width,
+                "periodic_mosaic_height": self._guide_height,
                 "padded_width": self._guide_width,
                 "padded_height": self._guide_height,
                 "layout_variation": {
@@ -1590,6 +1686,15 @@ class QuiltAssembler:
             },
             "output_image": image_name,
             "preview_image": preview_name if preview is not None else None,
+            "comparison_image": comparison_name if comparison is not None else None,
+            "comparison_size": (
+                {
+                    "width": int(comparison.get_array().shape[1]),
+                    "height": int(comparison.get_array().shape[0]),
+                }
+                if comparison is not None
+                else None
+            ),
         }
         report_path.write_text(json.dumps(report, indent=4), encoding="utf-8")
         self._log(f"Saved quilt report at: {report_path}")

@@ -74,6 +74,7 @@ The quilt mode requires square fragments and uses `frag_resolution` as the tile 
 The configuration fields are:
 
 - `output_width` and `output_height` are the requested output size in pixels.
+  The default output size is 15360 by 15360 pixels.
   The value `0` derives the axis size from `x_frag_count` or `y_frag_count`.
 - `overlap` is the overlap width in pixels.
   The value is a multiple of 4 from 0 to half of the tile size.
@@ -89,6 +90,11 @@ The configuration fields are:
 - `spline_scale` is the blur radius in pixels for the low-frequency spline band.
 - `png_compress_level` sets the Portable Network Graphics compression level from 0 to 9.
 - `save_preview` and `preview_max_side` control the downsampled preview image.
+- `save_comparison` controls the generated versus guide comparison image.
+- `comparison_max_side` sets the maximum side length of each panel in the comparison image.
+  The comparison resolution stays between the full output resolution and the preview resolution.
+  The session clamps the comparison panel side length so that the side by side comparison stays smaller than the full
+  output resolution.
 - `guide` holds the optional guide configuration.
   - `enabled` enables guide structure matching.
   - `image_path` is the guide image path.
@@ -96,7 +102,8 @@ The configuration fields are:
   - `structure_weight` weights the guide structure match.
   - `seam_weight` weights the overlap seam match.
   - `patch_grid` is the guide patch grid size.
-  - `max_guide_side` limits the internal guide resolution.
+  - `max_guide_side` is retained for configuration compatibility.
+    The guide is not resized, so the guide and synthesized image keep the same pixel scale.
   - `layout_variation` holds the macro layout variation configuration.
     - `enabled` enables the smooth macro layout variation.
     - `amplitude` is the smooth displacement amplitude as a fraction of each canvas axis.
@@ -112,6 +119,10 @@ The configuration fields are:
 
 The guide supplies the coarse layout and local color statistics.
 The fragments supply all output texture detail.
+The guide image keeps its native pixel scale: one pixel in the synthesized image maps to one pixel in the guide image.
+The synthesized output size is independent of the guide image size.
+When the output region extends beyond the guide image, the session samples a seamless periodic mirrored mosaic of the
+guide at the same pixel scale.
 When `layout_variation.enabled` is true, the session samples the guide through a smooth seeded displacement field.
 The displaced guide lookup changes the macro feature positions and shapes by a small controlled amount.
 The displaced guide lookup keeps each local guide block statistics and structure patch, so the micro features stay the
@@ -128,6 +139,8 @@ The wide low-frequency band blends gradual tone and cloudiness changes, and the 
 sharp vein detail.
 The guide block color covariance steers the channel mixing of each tile, so the color correlation of the mineral
 palette stays consistent with the guide.
-The session writes the quilt output as `Blended-From-<source>-Time-<time>.png`.
-The session writes the preview as `Preview-From-<source>-Time-<time>.png`.
+The session writes the full resolution quilt output as `Blended-From-<source>-Time-<time>.png`.
+The session writes the lower resolution preview as `Preview-From-<source>-Time-<time>.png`.
+The session writes the generated versus guide comparison as `Comparison-From-<source>-Time-<time>.png`.
+The left panel contains the generated image and the right panel contains the aligned guide image.
 The session writes the report as `Quilt-Report-From-<source>-Time-<time>.json`.

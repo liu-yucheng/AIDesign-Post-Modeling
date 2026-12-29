@@ -26,13 +26,17 @@
     },
     "custom_gradient": {
         "enabled": false,
-        "coefficients": [1],
-        "exponents": [1]
+        "coefficients": [
+            1
+        ],
+        "exponents": [
+            1
+        ]
     },
     "quilt_assembly": {
         "enabled": false,
-        "output_width": 0,
-        "output_height": 0,
+        "output_width": 15360,
+        "output_height": 15360,
         "overlap": 24,
         "candidate_count": 512,
         "shortlist_count": 16,
@@ -71,6 +75,8 @@
             "target_mean": null,
             "target_std": null,
             "reference_image": null
-        }
+        },
+        "save_comparison": true,
+        "comparison_max_side": 4096
     }
 }

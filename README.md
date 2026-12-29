@@ -84,7 +84,12 @@ reset:
 - Transfers the guide block color covariance to each fragment so that the natural mineral color correlations stay
   intact.
 - Streams very large Portable Network Graphics outputs with bounded memory use.
-- Writes a preview image and a JSON report that records size, timing, and statistics.
+- Synthesizes images at any output resolution while the guide image keeps a fixed pixel scale of one guide pixel per
+  synthesized pixel, with a default output size of 15360 by 15360 pixels.
+- Extends the guide field with a seamless periodic mirrored mosaic when the synthesized canvas is larger than the
+  guide.
+- Writes a full resolution image, a lower resolution preview image, a generated versus guide comparison image at a
+  medium resolution, and a JSON report that records size, timing, and statistics.
 
 # Dependencies
 

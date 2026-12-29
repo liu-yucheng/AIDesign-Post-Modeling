@@ -58,10 +58,10 @@ Configuration item descriptions are listed below.
   - `exponents`. Gradient polynomial coefficients. Type `list[float]`.
 - `quilt_assembly`. Guide aware quilt assembly configuration. Type `dict`.
   - `enabled`. Whether to use quilt assembly instead of the gradient blender. Type `bool`.
-  - `output_width`. Output width in pixels. Type `int`. Range [0, ). The value `0` derives the width from the tile
-    grid.
-  - `output_height`. Output height in pixels. Type `int`. Range [0, ). The value `0` derives the height from the tile
-    grid.
+  - `output_width`. Output width in pixels. Type `int`. Range [0, ). The default is 15360.
+    The value `0` derives the width from the tile grid.
+  - `output_height`. Output height in pixels. Type `int`. Range [0, ). The default is 15360.
+    The value `0` derives the height from the tile grid.
   - `overlap`. Fragment overlap in pixels. Type `int`. Range [0, half of the fragment resolution]. The value is a
     multiple of 4.
   - `candidate_count`. Random view sample count for each tile. Type `int`. Range [32, ).
@@ -78,13 +78,16 @@ Configuration item descriptions are listed below.
   - `png_compress_level`. Output Portable Network Graphics compression level. Type `int`. Range [0, 9].
   - `save_preview`. Whether to save the downsampled preview image. Type `bool`.
   - `preview_max_side`. Maximum preview side length in pixels. Type `int`. Range [64, ).
+  - `save_comparison`. Whether to save the generated versus guide comparison image. Type `bool`.
+  - `comparison_max_side`. Maximum side length of each comparison panel in pixels. Type `int`. Range [64, ).
   - `guide`. Guide image configuration. Type `dict`.
     - `enabled`. Whether to enable guide structure matching. Type `bool`.
     - `image_path`. Guide image file path or `null`. A relative path resolves against the blend project folder.
     - `structure_weight`. Weight of the guide structure match. Type `float`. Range [0, ).
     - `seam_weight`. Weight of the overlap seam match. Type `float`. Range [0, ).
     - `patch_grid`. Guide patch grid size. Type `int`. Range [4, 32]. The value is a multiple of 4.
-    - `max_guide_side`. Maximum internal guide side length in pixels. Type `int`. Range [256, ).
+    - `max_guide_side`. Retained configuration compatibility setting. Type `int`. Range [256, ).
+      The guide keeps its native pixel scale.
     - `layout_variation`. Smooth macro layout variation configuration. Type `dict`.
       - `enabled`. Whether to enable the smooth macro layout variation. Type `bool`.
       - `amplitude`. Displacement amplitude as a fraction of each canvas axis. Type `float`. Range [0, 0.3].
