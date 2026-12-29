@@ -95,8 +95,11 @@ The `QuiltAssembler` class runs the following pipeline:
 1. Resolve the tile size, overlap, tile grid, canvas size, and crop offsets.
 2. Load the fragment pool and compute the pool color statistics.
 3. Normalize each fragment to a per-channel unit contrast pattern.
-4. Load the optional guide image and build its integral images and sampling tables.
+4. Load the optional guide image at its native pixel scale, build its seamless mirrored periodic mosaic, and build the
+   mosaic integral images and sampling tables.
 5. Build the seeded smooth layout variation displacement field when enabled.
+   The guide and synthesized canvas share a pixel scale of one guide pixel per synthesized pixel, so the output
+   resolution does not change the guide feature scale.
 6. Build the dihedral transform views and coarse seam and patch descriptors.
 7. For each tile, sample the guide at the displaced position for local statistics and structure, sample candidate
    views, and score them by overlap seam error, guide structure error, and usage.
@@ -107,19 +110,21 @@ The `QuiltAssembler` class runs the following pipeline:
 10. Composite the tile with minimum error cuts, an optional gradient penalty on the cut path, a smoothed mask, and a
     multiresolution spline blend of the overlap bands.
 11. Emit completed canvas rows through the crop window to the streaming image writer.
-12. Write the preview image and the JSON report.
+12. Write the preview image, the generated versus guide comparison image, and the JSON report.
 
 The `layout_variation` settings build two smooth displacement grids over the tile grid from a seeded sum of low
 frequency sine waves and a global shift.
 The guide lookup applies the displacement to the tile sampling origin before it reads the block statistics and the
 local structure patch.
-The guide image receives reflected padding by the maximum displacement, so the displaced lookup has valid guide
-content near the borders.
+The guide image stays at its native pixel scale through a periodic mirrored mosaic, so guide lookups work for any
+synthesized resolution, including regions outside the original guide bounds.
 The output macro layout therefore differs slightly from the guide, while each tile keeps the micro statistics and
 micro structure of the guide block that it samples.
 
 The row buffer holds one tile height of canvas rows.
 The streaming writer compresses image rows directly, so the memory cost does not grow with the output height.
+The preview accumulator and the comparison accumulator stream the same output rows into a low resolution preview and
+a medium resolution generated versus guide comparison.
 
 # Gradient Functions
 

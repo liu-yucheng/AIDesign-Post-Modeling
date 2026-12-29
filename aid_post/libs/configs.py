@@ -382,8 +382,8 @@ class BlendersConfig(Config):
 
         cls._verify_bool_with_default(subdict, "enabled", False)
         minimum_tile = int(from_dict["frag_resolution"])
-        cls._verify_int_with_default(subdict, "output_width", 0, 0)
-        cls._verify_int_with_default(subdict, "output_height", 0, 0)
+        cls._verify_int_with_default(subdict, "output_width", 15360, 0)
+        cls._verify_int_with_default(subdict, "output_height", 15360, 0)
         maximum_overlap = max(0, minimum_tile // 2)
         cls._verify_int_with_default(subdict, "overlap", min(24, maximum_overlap), 0, maximum_overlap, multiple=4)
         cls._verify_int_with_default(subdict, "candidate_count", 512, 32, None)
@@ -400,6 +400,8 @@ class BlendersConfig(Config):
         cls._verify_int_with_default(subdict, "png_compress_level", 6, 0, 9)
         cls._verify_bool_with_default(subdict, "save_preview", True)
         cls._verify_int_with_default(subdict, "preview_max_side", 1600, 64, None)
+        cls._verify_bool_with_default(subdict, "save_comparison", True)
+        cls._verify_int_with_default(subdict, "comparison_max_side", 4096, 64, None)
 
         guide_key = "guide"
 
