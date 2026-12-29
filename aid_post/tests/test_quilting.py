@@ -395,3 +395,64 @@ def test_layout_variation_changes_macro_and_keeps_micro(tmp_path):
         second_array = numpy.asarray(image.convert("RGB"), dtype=numpy.float32)
 
     assert numpy.array_equal(varied_array, second_array)
+
+
+def test_guide_pixel_scale_is_independent_of_output_resolution(tmp_path):
+    """Test arbitrary output sizes at a fixed guide pixel scale and comparison output."""
+    fragments = tmp_path / "fragments"
+    _write_fragments(fragments, 32, 16, 37)
+    guide = numpy.zeros((24, 30, 3), dtype=numpy.uint8)
+    guide[:, :, 0] = numpy.linspace(70, 180, 30, dtype=numpy.float32)[None, :]
+    guide[:, :, 1] = 120
+    guide[:, :, 2] = numpy.linspace(170, 70, 24, dtype=numpy.float32)[:, None]
+    guide_path = tmp_path / "guide.png"
+    Image.fromarray(guide, mode="RGB").save(guide_path)
+    settings = {
+        "enabled": True,
+        "output_width": 320,
+        "output_height": 192,
+        "overlap": 8,
+        "candidate_count": 32,
+        "shortlist_count": 4,
+        "top_k": 2,
+        "usage_weight": 0.02,
+        "save_preview": True,
+        "preview_max_side": 64,
+        "save_comparison": True,
+        "comparison_max_side": 128,
+        "guide": {
+            "enabled": True,
+            "image_path": "../guide.png",
+            "structure_weight": 1.0,
+            "patch_grid": 8,
+            "max_guide_side": 16,
+            "layout_variation": {"enabled": True, "amplitude": 0.1, "wavelength": 0.5},
+        },
+    }
+    project = _quilt_project(fragments, tmp_path / "project", settings, overrides={"frag_resolution": 16})
+    image_path = _find_one(project, "Blended-From-*.png")
+    preview_path = _find_one(project, "Preview-From-*.png")
+    comparison_path = _find_one(project, "Comparison-From-*.png")
+    report_path = _find_one(project, "Quilt-Report-*.json")
+    assert image_path is not None
+    assert preview_path is not None
+    assert comparison_path is not None
+    assert report_path is not None
+
+    with Image.open(image_path) as image:
+        assert image.size == (320, 192)
+    with Image.open(preview_path) as image:
+        preview_width, preview_height = image.size
+        assert max(preview_width, preview_height) <= 64
+    with Image.open(comparison_path) as image:
+        comparison_width, comparison_height = image.size
+        assert comparison_height > preview_height
+        assert comparison_height < 192
+        assert comparison_width > preview_width
+        assert comparison_width < 320
+        assert max(comparison_width, comparison_height) < max(320, 192)
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["guide"]["width"] == 30
+    assert report["guide"]["height"] == 24
+    assert report["comparison_size"] == {"width": 107, "height": 64}
+    assert report["comparison_image"].startswith("Comparison-From-")
