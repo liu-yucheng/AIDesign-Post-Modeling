@@ -95,8 +95,9 @@ The `QuiltAssembler` class runs the following pipeline:
 1. Resolve the tile size, overlap, tile grid, canvas size, and crop offsets.
 2. Load the fragment pool and compute the pool color statistics.
 3. Normalize each fragment to a per-channel unit contrast pattern.
-4. Load the optional guide image at its native pixel scale, build its seamless mirrored periodic mosaic, and build the
-   mosaic integral images and sampling tables.
+4. Load the optional guide image at its native pixel scale.
+   When the guide covers the full canvas, keep its compact byte array for direct non-repeating sampling.
+   When the guide is smaller than the canvas, build its seamless mirrored periodic mosaic and its integral images.
 5. Build the seeded smooth layout variation displacement field when enabled.
    The guide and synthesized canvas share a pixel scale of one guide pixel per synthesized pixel, so the output
    resolution does not change the guide feature scale.
@@ -116,8 +117,11 @@ The `layout_variation` settings build two smooth displacement grids over the til
 frequency sine waves and a global shift.
 The guide lookup applies the displacement to the tile sampling origin before it reads the block statistics and the
 local structure patch.
-The guide image stays at its native pixel scale through a periodic mirrored mosaic, so guide lookups work for any
-synthesized resolution, including regions outside the original guide bounds.
+The guide image stays at its native pixel scale.
+A guide that covers the full canvas is sampled directly, so guide lookups do not repeat or mirror any feature.
+A smaller guide uses a periodic mirrored mosaic, so guide lookups work for any synthesized resolution, including
+regions outside the original guide bounds.
+The report records the sampling mode as `full_frame` or `periodic_mosaic`.
 The output macro layout therefore differs slightly from the guide, while each tile keeps the micro statistics and
 micro structure of the guide block that it samples.
 
