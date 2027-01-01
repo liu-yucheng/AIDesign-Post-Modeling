@@ -454,5 +454,63 @@ def test_guide_pixel_scale_is_independent_of_output_resolution(tmp_path):
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["guide"]["width"] == 30
     assert report["guide"]["height"] == 24
+    assert report["guide"]["sampling_mode"] == "periodic_mosaic"
     assert report["comparison_size"] == {"width": 107, "height": 64}
     assert report["comparison_image"].startswith("Comparison-From-")
+
+
+def test_full_frame_guide_avoids_periodic_tiling(tmp_path):
+    """Test direct sampling when the guide covers the full synthesized canvas."""
+    fragments = tmp_path / "fragments"
+    _write_fragments(fragments, 32, 16, 41)
+    guide = numpy.zeros((32, 48, 3), dtype=numpy.uint8)
+    guide[:, :24, 0] = 80
+    guide[:, 24:, 0] = 170
+    guide[:16, :, 1] = 90
+    guide[16:, :, 1] = 170
+    guide[:, :, 2] = 120
+    guide_path = tmp_path / "guide_full.png"
+    Image.fromarray(guide, mode="RGB").save(guide_path)
+    settings = {
+        "enabled": True,
+        "output_width": 48,
+        "output_height": 32,
+        "overlap": 8,
+        "candidate_count": 32,
+        "shortlist_count": 4,
+        "top_k": 2,
+        "usage_weight": 0.02,
+        "save_preview": True,
+        "preview_max_side": 48,
+        "save_comparison": True,
+        "comparison_max_side": 64,
+        "guide": {
+            "enabled": True,
+            "image_path": "../guide_full.png",
+            "structure_weight": 1.0,
+            "patch_grid": 8,
+            "layout_variation": {"enabled": False},
+        },
+    }
+    project = _quilt_project(fragments, tmp_path / "project", settings, overrides={"frag_resolution": 16})
+    report_path = _find_one(project, "Quilt-Report-*.json")
+    comparison_path = _find_one(project, "Comparison-From-*.png")
+    assert report_path is not None
+    assert comparison_path is not None
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["guide"]["sampling_mode"] == "full_frame"
+    assert report["guide"]["periodic_mosaic_width"] == 48
+    assert report["guide"]["periodic_mosaic_height"] == 32
+
+    with Image.open(comparison_path) as image:
+        comparison = numpy.asarray(image.convert("RGB"), dtype=numpy.float32)
+
+    panel_width = comparison.shape[1] // 2
+    generated_panel = comparison[:, :panel_width]
+    guide_panel = comparison[:, panel_width:]
+    generated_mean = generated_panel.reshape(-1, 3).mean(axis=0)
+    guide_mean = guide_panel.reshape(-1, 3).mean(axis=0)
+    assert numpy.allclose(generated_mean, guide_mean, atol=25.0)
+    left_brightness = float(guide_panel[:, : panel_width // 2, 0].mean())
+    right_brightness = float(guide_panel[:, panel_width // 2 :, 0].mean())
+    assert right_brightness - left_brightness > 60.0
