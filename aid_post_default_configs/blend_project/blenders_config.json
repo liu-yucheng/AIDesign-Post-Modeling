@@ -58,6 +58,7 @@
             "structure_weight": 1.0,
             "seam_weight": 1.0,
             "patch_grid": 16,
+            "pixel_scale": 1,
             "max_guide_side": 2048,
             "layout_variation": {
                 "enabled": true,
@@ -78,5 +79,16 @@
         },
         "save_comparison": true,
         "comparison_max_side": 4096
+    },
+    "hierarchical_assembly": {
+        "enabled": false,
+        "output_size": 16384,
+        "image_count": 1,
+        "block_size": 16,
+        "base_size": 64,
+        "base_pool_path": null,
+        "base_images": [],
+        "levels": [],
+        "keep_intermediate": true
     }
 }

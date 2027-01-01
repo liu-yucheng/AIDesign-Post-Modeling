@@ -21,6 +21,7 @@ aid_post/
     contexts.py
     defaults.py
     grads.py
+    hierarchy.py
     pack_info.py
     png_stream.py
     quilters.py
@@ -48,9 +49,16 @@ The default app data file is in `aid_post_default_configs/app_data/`.
 `aid_post/libs/blenders.py` defines the `Blender` class.
 The class reads the project configuration, prepares the fragments, allocates the canvas matrices, blends the fragment
 blocks, and saves the output images.
-When `quilt_assembly.enabled` is true, the class delegates the work to `QuiltAssembler`.
+When `hierarchical_assembly.enabled` is true, the class delegates the work to `HierarchicalAssembler`.
+Otherwise, when `quilt_assembly.enabled` is true, the class delegates the work to `QuiltAssembler`.
 
 `aid_post/libs/quilters.py` defines the `QuiltAssembler` class for guide-aware large texture assembly.
+The guide configuration supports an integer `pixel_scale`, so a coarse guide image can cover a larger
+synthesized canvas at a fixed integer scale.
+
+`aid_post/libs/hierarchy.py` defines the `HierarchicalAssembler` class.
+The class starts from a base guide image and runs one guide-aware quilt level per configured level.
+Each level uses the previous level output as its coarse guide.
 
 `aid_post/libs/quilters.py` also provides the natural fusion helpers: luminance gradients, box blur for the
 multiresolution spline bands, and the covariance color transfer transform.
@@ -112,6 +120,16 @@ The `QuiltAssembler` class runs the following pipeline:
     multiresolution spline blend of the overlap bands.
 11. Emit completed canvas rows through the crop window to the streaming image writer.
 12. Write the preview image, the generated versus guide comparison image, and the JSON report.
+
+The hierarchical pipeline runs the following steps for each output image:
+
+1. Resolve the base guide image at `base_size` by `base_size` pixels.
+2. Expand the layout size by the integer ratio from the fragment resolution and the block size for each level.
+3. Run the guide-aware quilt assembler with the previous level image as a coarse guide and the level fragments as
+   the fragment pool.
+4. Write the intermediate level image beneath the project hidden work folder and keep it when requested.
+5. Write the final level image, preview, comparison, and per-level report to the project folder.
+6. Write the hierarchical session report with the run records and timings.
 
 The `layout_variation` settings build two smooth displacement grids over the tile grid from a seeded sum of low
 frequency sine waves and a global shift.
