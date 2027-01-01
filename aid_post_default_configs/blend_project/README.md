@@ -86,6 +86,7 @@ Configuration item descriptions are listed below.
     - `structure_weight`. Weight of the guide structure match. Type `float`. Range [0, ).
     - `seam_weight`. Weight of the overlap seam match. Type `float`. Range [0, ).
     - `patch_grid`. Guide patch grid size. Type `int`. Range [4, 32]. The value is a multiple of 4.
+    - `pixel_scale`. Integer synthesized pixels per guide pixel. Type `int`. Range [1, 64].
     - `max_guide_side`. Retained configuration compatibility setting. Type `int`. Range [256, ).
       The guide keeps its native pixel scale.
     - `layout_variation`. Smooth macro layout variation configuration. Type `dict`.
@@ -102,6 +103,16 @@ Configuration item descriptions are listed below.
     - `target_mean`. Optional three channel target mean or `null`. Type `typing.Union[list[float], None]`.
     - `target_std`. Optional three channel target standard deviation or `null`. Type `typing.Union[list[float], None]`.
     - `reference_image`. Optional reference image path for target statistics or `null`. Type `typing.Union[str, None]`.
+- `hierarchical_assembly`. Hierarchical multi-resolution assembly configuration. Type `dict`.
+  - `enabled`. Whether to use hierarchical assembly. Type `bool`.
+  - `output_size`. Final square output side length in pixels. Type `int`. Range [64, ). The value is a multiple of 4.
+  - `image_count`. Number of output images in one session. Type `int`. Range [1, ).
+  - `block_size`. Coarse block side length replaced by one fragment. Type `int`. Range [2, ).
+  - `base_size`. Base guide side length in pixels. Type `int`. Range [2, ).
+  - `base_pool_path`. Base guide image folder path or `null`. Type `typing.Union[str, None]`.
+  - `base_images`. Optional base guide image paths. Type `list[str]`.
+  - `levels`. Ordered level list with `downscale` and `fragments_path` items. Type `list[dict]`.
+  - `keep_intermediate`. Whether to keep intermediate level outputs. Type `bool`.
 
 # Result Files
 

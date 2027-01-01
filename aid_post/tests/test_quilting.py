@@ -514,3 +514,115 @@ def test_full_frame_guide_avoids_periodic_tiling(tmp_path):
     left_brightness = float(guide_panel[:, : panel_width // 2, 0].mean())
     right_brightness = float(guide_panel[:, panel_width // 2 :, 0].mean())
     assert right_brightness - left_brightness > 60.0
+
+
+def test_guide_pixel_scale_supports_coarse_guide(tmp_path):
+    """Test that an integer guide pixel scale uses a coarse guide directly."""
+    fragments = tmp_path / "fragments"
+    _write_fragments(fragments, 32, 16, 53)
+    coarse = numpy.zeros((16, 16, 3), dtype=numpy.uint8)
+    coarse[:, :8, 0] = 70
+    coarse[:, 8:, 0] = 190
+    coarse[:, :, 1] = 120
+    coarse[:, :, 2] = numpy.linspace(60, 180, 16, dtype=numpy.float32)[None, :]
+    guide_path = tmp_path / "coarse_guide.png"
+    Image.fromarray(coarse, mode="RGB").save(guide_path)
+    settings = {
+        "enabled": True,
+        "output_width": 32,
+        "output_height": 32,
+        "overlap": 8,
+        "candidate_count": 32,
+        "shortlist_count": 4,
+        "top_k": 2,
+        "usage_weight": 0.02,
+        "save_preview": False,
+        "save_comparison": False,
+        "guide": {
+            "enabled": True,
+            "image_path": "../coarse_guide.png",
+            "pixel_scale": 2,
+            "structure_weight": 1.0,
+            "patch_grid": 4,
+            "layout_variation": {"enabled": False},
+        },
+    }
+    project = _quilt_project(fragments, tmp_path / "project", settings, overrides={"frag_resolution": 16})
+    report_path = _find_one(project, "Quilt-Report-*.json")
+    image_path = _find_one(project, "Blended-From-*.png")
+    assert report_path is not None
+    assert image_path is not None
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["guide"]["pixel_scale"] == 2.0
+    assert report["guide"]["width"] == 16
+    assert report["guide"]["height"] == 16
+    assert report["output_size"] == {"width": 32, "height": 32}
+    with Image.open(image_path) as image:
+        output = numpy.asarray(image.convert("RGB"), dtype=numpy.float32)
+    left_brightness = float(output[:, :16, 0].mean())
+    right_brightness = float(output[:, 16:, 0].mean())
+    assert right_brightness - left_brightness > 50.0
+
+
+def test_hierarchical_assembly_runs_multiple_levels(tmp_path):
+    """Test that hierarchical assembly expands a base guide through quilt levels."""
+    base_folder = tmp_path / "base"
+    _write_fragments(base_folder, 8, 8, 61)
+    level_one_folder = tmp_path / "level_one"
+    level_two_folder = tmp_path / "level_two"
+    _write_fragments(level_one_folder, 16, 16, 62)
+    _write_fragments(level_two_folder, 16, 16, 63)
+    project = tmp_path / "project"
+    project.mkdir(parents=True)
+    config = _load_default_config()
+    config["manual_seed"] = 20261230
+    config["frag_resolution"] = 16
+    config["quilt_assembly"].update(
+        {
+            "enabled": False,
+            "overlap": 8,
+            "candidate_count": 32,
+            "shortlist_count": 4,
+            "top_k": 2,
+            "save_preview": False,
+            "save_comparison": False,
+            "guide": {
+                "enabled": True,
+                "image_path": None,
+                "structure_weight": 1.0,
+                "seam_weight": 1.0,
+                "patch_grid": 4,
+                "pixel_scale": 1,
+                "layout_variation": {"enabled": False},
+            },
+        }
+    )
+    config["hierarchical_assembly"] = {
+        "enabled": True,
+        "output_size": 128,
+        "image_count": 1,
+        "block_size": 4,
+        "base_size": 8,
+        "base_pool_path": str(base_folder),
+        "base_images": [],
+        "levels": [
+            {"downscale": 4, "fragments_path": str(level_one_folder)},
+            {"downscale": 1, "fragments_path": str(level_two_folder)},
+        ],
+        "keep_intermediate": True,
+    }
+    (project / "blenders_config.json").write_text(json.dumps(config, indent=4), encoding="utf-8")
+    _run_blender(level_two_folder, project)
+    final_images = sorted(project.glob("Blended-From-*.png"))
+    assert len(final_images) == 1
+    with Image.open(final_images[0]) as image:
+        assert image.size == (128, 128)
+    reports = sorted(project.glob("Hierarchical-Report-*.json"))
+    assert len(reports) == 1
+    report = json.loads(reports[0].read_text(encoding="utf-8"))
+    assert report["output_size"] == {"width": 128, "height": 128}
+    assert report["image_count"] == 1
+    assert len(report["runs"]) == 1
+    assert len(report["runs"][0]["levels"]) == 2
+    level_images = sorted((project / ".hierarchical-work" / "run-01" / "level-01").glob("Blended-*.png"))
+    assert len(level_images) == 1

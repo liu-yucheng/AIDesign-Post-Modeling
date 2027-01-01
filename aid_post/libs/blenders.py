@@ -13,7 +13,7 @@ from os import path as ospath
 import numpy
 from PIL import Image as pil_image
 
-from aid_post.libs import configs, contexts, defaults, grads, quilters, utils
+from aid_post.libs import configs, contexts, defaults, grads, hierarchy, quilters, utils
 
 # Aliases
 
@@ -67,6 +67,8 @@ class Blender:
         """Context."""
         self._quilt_assembler = None
         """Quilt assembler for the quilt assembly mode."""
+        self._hierarchy_assembler = None
+        """Hierarchical assembler for the hierarchical assembly mode."""
 
     def logstr(self, string="", debug_level=0):
         """Logs a string.
@@ -135,8 +137,11 @@ class Blender:
 
         self._config = _BlendersConfig.verify(self._config)
         self.logln("Verified blenders config", 1)
-        quilt_enabled = bool(self._config["quilt_assembly"]["enabled"])
+        hierarchy_enabled = bool(self._config["hierarchical_assembly"]["enabled"])
+        quilt_enabled = bool(self._config["quilt_assembly"]["enabled"]) and not hierarchy_enabled
+        c.hierarchy_enabled = hierarchy_enabled
         c.quilt_enabled = quilt_enabled
+        self.logln(f"Hierarchical assembly: {hierarchy_enabled}", 1)
         self.logln(f"Quilt assembly: {quilt_enabled}", 1)
 
         # Parse manual_seed
@@ -1028,7 +1033,15 @@ class Blender:
         self._tweak_pil_safety()
         self._prep_frags()
 
-        if bool(self._context.quilt_enabled):
+        if bool(self._context.hierarchy_enabled):
+            self._hierarchy_assembler = hierarchy.HierarchicalAssembler(
+                self._config,
+                self._proj_path,
+                self._context.rand_seed,
+                self.logln,
+            )
+            self._hierarchy_assembler.prepare()
+        elif bool(self._context.quilt_enabled):
             seed = self._context.rand_seed
             self._quilt_assembler = quilters.QuiltAssembler(
                 self._config,
@@ -1058,7 +1071,9 @@ class Blender:
 
         self.logln(info)
 
-        if bool(self._context.quilt_enabled):
+        if bool(self._context.hierarchy_enabled):
+            self._hierarchy_assembler.run()
+        elif bool(self._context.quilt_enabled):
             self._quilt_assembler.run()
         else:
             self._blend_blocks()
