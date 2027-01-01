@@ -417,6 +417,7 @@ class BlendersConfig(Config):
         cls._verify_float_with_default(guide, "structure_weight", 1.0, 0.0)
         cls._verify_float_with_default(guide, "seam_weight", 1.0, 0.0)
         cls._verify_int_with_default(guide, "patch_grid", 16, 4, 32, multiple=4)
+        cls._verify_int_with_default(guide, "pixel_scale", 1, 1, 64)
         cls._verify_int_with_default(guide, "max_guide_side", 2048, 256, None)
 
         variation_key = "layout_variation"
@@ -450,6 +451,51 @@ class BlendersConfig(Config):
         cls._verify_optional_color(appearance, "target_mean")
         cls._verify_optional_color(appearance, "target_std")
         cls._verify_optional_string(appearance, "reference_image")
+
+        hierarchy_key = "hierarchical_assembly"
+
+        if hierarchy_key in from_dict:
+            hierarchy = from_dict[hierarchy_key]
+        else:
+            from_dict[hierarchy_key] = {}
+            hierarchy = from_dict[hierarchy_key]
+
+        cls._verify_bool_with_default(hierarchy, "enabled", False)
+        cls._verify_int_with_default(hierarchy, "output_size", 16384, 64, None, multiple=4)
+        cls._verify_int_with_default(hierarchy, "image_count", 1, 1, None)
+        cls._verify_int_with_default(hierarchy, "block_size", 16, 2, None)
+        cls._verify_int_with_default(hierarchy, "base_size", minimum_tile, 2, None)
+        cls._verify_optional_string(hierarchy, "base_pool_path")
+        cls._verify_bool_with_default(hierarchy, "keep_intermediate", True)
+
+        if "base_images" not in hierarchy or hierarchy["base_images"] is None:
+            hierarchy["base_images"] = []
+        else:
+            hierarchy["base_images"] = [str(item) for item in hierarchy["base_images"]]
+
+        if "levels" not in hierarchy or hierarchy["levels"] is None:
+            hierarchy["levels"] = []
+        else:
+            normalized_levels = []
+
+            for level in hierarchy["levels"]:
+                if not isinstance(level, dict):
+                    raise ValueError("hierarchical_assembly.levels items must be dictionaries")
+
+                fragments_path = level.get("fragments_path")
+
+                if fragments_path is None or len(str(fragments_path).strip()) == 0:
+                    raise ValueError("hierarchical_assembly.levels items need a fragments_path value")
+
+                downscale_value = level.get("downscale", 0)
+                normalized_levels.append(
+                    {
+                        "downscale": int(downscale_value) if downscale_value is not None else 0,
+                        "fragments_path": str(fragments_path),
+                    }
+                )
+
+            hierarchy["levels"] = normalized_levels
 
         result: dict = from_dict
         return result
