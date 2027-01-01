@@ -24,8 +24,8 @@ The test suite in `aid_post/tests/test_as_blackbox.py` tests the command executa
 It tests the help, info, create, status, project, frags, start, and reset commands.
 The test suite in `aid_post/tests/test_quilting.py` tests the quilt assembly pipeline, guide matching, full-frame
 direct guide sampling, pixel scale independence, output resolution independence, comparison generation, layout
-variation, appearance calibration, natural fusion helpers, configuration defaults, and the streaming Portable Network
-Graphics writer.
+variation, appearance calibration, natural fusion helpers, configuration defaults, coarse guide pixel scales,
+hierarchical assembly, and the streaming Portable Network Graphics writer.
 
 The tests use the default test fragments and project in `aid_post_default_configs/test_data/`.
 The test run creates and removes temporary folders in the repository root.
@@ -51,6 +51,6 @@ Merge the development updates with `gbu merge-dev-updates`.
 Tag the main branch with `gbu tag-main v<major>.<minor>.<patch>`.
 Push the branches and tags with `gbu push-updates`.
 
-The current version is 3.4.1.
+The current version is 3.4.2.
 
 Do not commit `.venv`, app data, or test data.

@@ -148,3 +148,26 @@ The session writes the lower resolution preview as `Preview-From-<source>-Time-<
 The session writes the generated versus guide comparison as `Comparison-From-<source>-Time-<time>.png`.
 The left panel contains the generated image and the right panel contains the aligned guide image.
 The session writes the report as `Quilt-Report-From-<source>-Time-<time>.json`.
+
+# Hierarchical Assembly Mode
+
+The `hierarchical_assembly` section selects recursive multi-resolution synthesis.
+Set `hierarchical_assembly.enabled` to `true` to use this mode instead of the single quilt assembly mode.
+The hierarchy uses the `quilt_assembly` section for overlap, candidate, appearance, guide, and output settings.
+The hierarchical mode reads the following fields:
+
+- `output_size` is the final square output side length in pixels.
+- `image_count` is the number of output images in one session.
+- `block_size` is the coarse block side length replaced by one fragment.
+- `base_size` is the starting generated guide side length in pixels.
+- `base_pool_path` is the fallback folder of base guide images.
+- `base_images` is the optional list of base guide images.
+- `levels` is the ordered list of level objects with `downscale` and `fragments_path` fields.
+- `keep_intermediate` keeps the intermediate level outputs in the hidden work folder.
+
+Each level expands the previous guide image by the integer ratio from the fragment resolution and the block size.
+The previous level result is the guide for the next level.
+The guide uses `guide.pixel_scale` so one guide pixel maps to the configured number of synthesized pixels.
+Each level applies the guide-aware quilt selection, appearance calibration, minimum error cuts, and spline blend.
+The session writes one `Blended-From-<source>-Time-<time>.png` file per output image.
+The session writes the project report as `Hierarchical-Report-Time-<time>.json`.

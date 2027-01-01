@@ -355,6 +355,7 @@ class QuiltAssembler:
         self._guide_period_y = None
         self._guide_scale_x = None
         self._guide_scale_y = None
+        self._guide_pixel_scale = 1
         self._guide_pad_x = 0
         self._guide_pad_y = 0
         self._guide_direct = False
@@ -651,6 +652,7 @@ class QuiltAssembler:
         self._seam_weight = float(guide_settings["seam_weight"])
         self._guide_grid = int(guide_settings["patch_grid"])
         self._seam_grid = 4
+        self._guide_pixel_scale = max(1, int(guide_settings.get("pixel_scale", 1)))
 
         if not guide_settings["enabled"]:
             self._guide_enabled = False
@@ -670,7 +672,14 @@ class QuiltAssembler:
             array = numpy.asarray(converted, dtype=numpy.uint8)
 
         guide_height, guide_width = int(array.shape[0]), int(array.shape[1])
-        direct = guide_width >= self._canvas_width and guide_height >= self._canvas_height
+        guide_pixel_scale = self._guide_pixel_scale
+        direct = (
+            guide_width * guide_pixel_scale >= self._canvas_width
+            and guide_height * guide_pixel_scale >= self._canvas_height
+        )
+
+        if not direct and guide_pixel_scale > 1:
+            raise ValueError("guide pixel_scale greater than one requires a guide that covers the full canvas")
 
         if direct:
             # Keep a full canvas guide in its compact byte form to bound memory use.
@@ -699,8 +708,8 @@ class QuiltAssembler:
         self._guide_original_width = guide_width
         self._guide_original_height = guide_height
         self._guide_original_array = array
-        self._guide_scale_x = 1.0
-        self._guide_scale_y = 1.0
+        self._guide_scale_x = float(guide_pixel_scale)
+        self._guide_scale_y = float(guide_pixel_scale)
         self._guide_pad_x = 0
         self._guide_pad_y = 0
         self._guide_enabled = True
@@ -724,7 +733,7 @@ class QuiltAssembler:
 
         info = (
             f"Quilt guide:  Image: {image_path}  Width: {guide_width}  Height: {guide_height}\n"
-            f"  Pixel scale: 1 guide pixel = 1 synthesized pixel\n"
+            f"  Pixel scale: 1 guide pixel = {guide_pixel_scale} synthesized pixels\n"
             f"{field_info}"
             f"  Structure weight: {self._guide_weight}  Seam weight: {self._seam_weight}\n"
             f"  Patch grid: {grid}  Seam grid: {self._seam_grid}"
@@ -820,6 +829,7 @@ class QuiltAssembler:
         """Precompute guide block bounds for every tile index at equal pixel scale."""
         tile_size = self._tile_size
         step = self._step
+        scale = float(self._guide_pixel_scale)
         self._guide_x_low = []
         self._guide_x_high = []
         self._guide_x_fraction = []
@@ -827,8 +837,8 @@ class QuiltAssembler:
 
         for tile_x in range(self._x_count):
             x_position = tile_x * step
-            left = int(math.floor(x_position))
-            right = int(math.ceil(x_position + tile_size))
+            left = int(math.floor(x_position / scale))
+            right = int(math.ceil((x_position + tile_size) / scale))
             self._guide_x_bounds.append((left, right))
 
         self._guide_y_low = []
@@ -838,8 +848,8 @@ class QuiltAssembler:
 
         for tile_y in range(self._y_count):
             y_position = tile_y * step
-            top = int(math.floor(y_position))
-            bottom = int(math.ceil(y_position + tile_size))
+            top = int(math.floor(y_position / scale))
+            bottom = int(math.ceil((y_position + tile_size) / scale))
             self._guide_y_bounds.append((top, bottom))
 
     def _prepare_layout_variation(self):
@@ -1080,10 +1090,11 @@ class QuiltAssembler:
             Tuple of left, right, top, and bottom guide pixel indices.
         """
         tile_size = self._tile_size
-        left = int(math.floor(x_position))
-        right = int(math.ceil(x_position + tile_size))
-        top = int(math.floor(y_position))
-        bottom = int(math.ceil(y_position + tile_size))
+        scale = float(self._guide_pixel_scale)
+        left = int(math.floor(x_position / scale))
+        right = int(math.ceil((x_position + tile_size) / scale))
+        top = int(math.floor(y_position / scale))
+        bottom = int(math.ceil((y_position + tile_size) / scale))
         return left, right, top, bottom
 
     def _guide_block_bounds(self, tile_x, tile_y):
@@ -1197,9 +1208,10 @@ class QuiltAssembler:
         """
         grid = self._guide_grid
         tile_size = self._tile_size
+        scale = float(self._guide_pixel_scale)
         centers = (numpy.arange(grid, dtype=numpy.float32) + 0.5) / float(grid)
-        x_coords = x_position + centers * tile_size - 0.5
-        y_coords = y_position + centers * tile_size - 0.5
+        x_coords = (x_position + centers * tile_size) / scale - 0.5
+        y_coords = (y_position + centers * tile_size) / scale - 0.5
         return self._guide_patch_from_coordinates(x_coords, y_coords)
 
     def _guide_patch(self, tile_x, tile_y):
@@ -1519,7 +1531,10 @@ class QuiltAssembler:
         period_x = int(self._guide_period_x)
         period_y = int(self._guide_period_y)
         _ = output_width, output_height
-        x_coords = float(crop_x) + (numpy.arange(width, dtype=numpy.float64) + 0.5) * float(scale) - 0.5
+        guide_scale = float(self._guide_pixel_scale)
+        x_coords = (
+            float(crop_x) + (numpy.arange(width, dtype=numpy.float64) + 0.5) * float(scale) + 0.5
+        ) / guide_scale - 0.5
         x_low_raw = numpy.floor(x_coords).astype(numpy.int64)
         x_fraction = (x_coords - x_low_raw)[None, :, None]
 
@@ -1536,8 +1551,8 @@ class QuiltAssembler:
         for row_start in range(0, height, chunk_size):
             row_end = min(height, row_start + chunk_size)
             y_coords = (
-                float(crop_y) + (numpy.arange(row_start, row_end, dtype=numpy.float64) + 0.5) * float(scale) - 0.5
-            )
+                float(crop_y) + (numpy.arange(row_start, row_end, dtype=numpy.float64) + 0.5) * float(scale) + 0.5
+            ) / guide_scale - 0.5
             y_low_raw = numpy.floor(y_coords).astype(numpy.int64)
             y_fraction = (y_coords - y_low_raw)[:, None, None]
 
@@ -1752,7 +1767,7 @@ class QuiltAssembler:
                 "sampling_mode": self._guide_sampling_mode,
                 "width": self._guide_original_width,
                 "height": self._guide_original_height,
-                "pixel_scale": 1.0,
+                "pixel_scale": float(self._guide_pixel_scale),
                 "periodic_mosaic_width": self._guide_width,
                 "periodic_mosaic_height": self._guide_height,
                 "padded_width": self._guide_width,

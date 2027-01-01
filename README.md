@@ -74,6 +74,10 @@ reset:
 - Supports square and rectangular fragments with gradient blend functions.
 - Writes the blended output images and a log file to the project folder.
 - Provides a guide-aware quilt assembly mode for generated fragments.
+- Provides a hierarchical multi-resolution assembly mode that expands a small generated base image through
+  successive 4 by 4 quilt levels with fixed integer guide pixel scales.
+- Supports integer guide pixel scales, so a coarse guide image can cover a larger synthesized canvas without
+  materializing an upscaled guide copy.
 - Normalizes fragment contrast and transfers guide block statistics to each fragment.
 - Adds a seeded smooth layout variation so the macro layout differs slightly from the guide while local micro
   statistics and structure stay matched to the guide.
