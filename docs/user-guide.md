@@ -121,8 +121,12 @@ The guide supplies the coarse layout and local color statistics.
 The fragments supply all output texture detail.
 The guide image keeps its native pixel scale: one pixel in the synthesized image maps to one pixel in the guide image.
 The synthesized output size is independent of the guide image size.
-When the output region extends beyond the guide image, the session samples a seamless periodic mirrored mosaic of the
-guide at the same pixel scale.
+When the guide image covers the full synthesized canvas, the session samples the guide directly without a periodic
+mosaic, so the output keeps the natural non-repeating guide texture.
+When the output region extends beyond a smaller guide image, the session samples a seamless periodic mirrored mosaic
+of the guide at the same pixel scale.
+Use an enriched guide image with a side length at least as large as the canvas to remove guide repetition from a
+large output.
 When `layout_variation.enabled` is true, the session samples the guide through a smooth seeded displacement field.
 The displaced guide lookup changes the macro feature positions and shapes by a small controlled amount.
 The displaced guide lookup keeps each local guide block statistics and structure patch, so the micro features stay the
