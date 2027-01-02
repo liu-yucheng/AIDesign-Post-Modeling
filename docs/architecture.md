@@ -124,12 +124,16 @@ The `QuiltAssembler` class runs the following pipeline:
 The hierarchical pipeline runs the following steps for each output image:
 
 1. Resolve the base guide image at `base_size` by `base_size` pixels.
+   When `external_guide_path` is set, resize the external guide to the base size and blend it with the base guide
+   by `external_guide_weight`.
 2. Expand the layout size by the integer ratio from the fragment resolution and the block size for each level.
 3. Run the guide-aware quilt assembler with the previous level image as a coarse guide and the level fragments as
    the fragment pool.
-4. Write the intermediate level image beneath the project hidden work folder and keep it when requested.
-5. Write the final level image, preview, comparison, and per-level report to the project folder.
-6. Write the hierarchical session report with the run records and timings.
+4. When `appearance_guide_path` is set, fuse the low-frequency appearance of the guide with the
+   synthesized high-frequency detail at each level.
+5. Write the intermediate level image beneath the project hidden work folder and keep it when requested.
+6. Write the final level image, refreshed preview, refreshed comparison, and per-level report to the project folder.
+7. Write the hierarchical session report with the run records and timings.
 
 The `layout_variation` settings build two smooth displacement grids over the tile grid from a seeded sum of low
 frequency sine waves and a global shift.
