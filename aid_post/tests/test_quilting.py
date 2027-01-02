@@ -626,3 +626,95 @@ def test_hierarchical_assembly_runs_multiple_levels(tmp_path):
     assert len(report["runs"][0]["levels"]) == 2
     level_images = sorted((project / ".hierarchical-work" / "run-01" / "level-01").glob("Blended-*.png"))
     assert len(level_images) == 1
+
+
+def test_hierarchical_assembly_blends_external_guide(tmp_path):
+    """Test that an external guide changes the hierarchical base guide."""
+    base_folder = tmp_path / "base"
+    _write_fragments(base_folder, 8, 16, 71)
+    level_folder = tmp_path / "level"
+    _write_fragments(level_folder, 16, 16, 72)
+    external_array = numpy.zeros((64, 64, 3), dtype=numpy.uint8)
+    external_array[:, :32, 0] = 70
+    external_array[:, 32:, 0] = 200
+    external_array[:, :, 1] = 130
+    external_array[:, :, 2] = 60
+    external_path = tmp_path / "external.png"
+    Image.fromarray(external_array, mode="RGB").save(external_path)
+
+    def run_project(project_name, external_guide, appearance_guide=False):
+        """Run a small hierarchy project and return its output array and report."""
+        project = tmp_path / project_name
+        project.mkdir(parents=True)
+        config = _load_default_config()
+        config["manual_seed"] = 20261231
+        config["frag_resolution"] = 16
+        config["quilt_assembly"].update(
+            {
+                "enabled": False,
+                "overlap": 8,
+                "candidate_count": 32,
+                "shortlist_count": 4,
+                "top_k": 2,
+                "save_preview": False,
+                "save_comparison": False,
+                "guide": {
+                    "enabled": True,
+                    "image_path": None,
+                    "structure_weight": 1.0,
+                    "seam_weight": 1.0,
+                    "patch_grid": 4,
+                    "pixel_scale": 1,
+                    "layout_variation": {"enabled": False},
+                },
+                "appearance": {
+                    "normalize_fragments": False,
+                    "covariance_match": False,
+                    "target_mean": None,
+                    "target_std": None,
+                    "reference_image": None,
+                },
+            }
+        )
+        config["hierarchical_assembly"] = {
+            "enabled": True,
+            "output_size": 64,
+            "image_count": 1,
+            "block_size": 4,
+            "base_size": 16,
+            "base_pool_path": str(base_folder),
+            "base_images": [],
+            "external_guide_path": str(external_path) if external_guide else None,
+            "external_guide_weight": 1.0,
+            "appearance_guide_path": str(external_path) if appearance_guide else None,
+            "appearance_guide_strength": 1.0,
+            "appearance_guide_low_resolution": 64,
+            "appearance_guide_detail_gain": 1.0,
+            "levels": [{"downscale": 1, "fragments_path": str(level_folder)}],
+            "keep_intermediate": True,
+        }
+        (project / "blenders_config.json").write_text(json.dumps(config, indent=4), encoding="utf-8")
+        _run_blender(level_folder, project)
+        image_path = _find_one(project, "Blended-From-*.png")
+        report_path = _find_one(project, "Hierarchical-Report-*.json")
+        with Image.open(image_path) as image:
+            output = numpy.asarray(image.convert("RGB"), dtype=numpy.float32)
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        return output, report
+
+    base_output, base_report = run_project("project_base", False)
+    guide_output, guide_report = run_project("project_guide", True)
+    assert not numpy.array_equal(base_output, guide_output)
+    assert base_output.shape == guide_output.shape == (64, 64, 3)
+    assert guide_report["settings"]["external_guide_path"] == str(external_path)
+    assert base_report["settings"]["external_guide_path"] is None
+    guide_path = tmp_path / "project_guide" / ".hierarchical-work" / "run-01" / "level-00-guide.png"
+    with Image.open(guide_path) as guide_image:
+        guide_array = numpy.asarray(guide_image.convert("RGB"), dtype=numpy.float32)
+    assert guide_array.shape == (16, 16, 3)
+    assert guide_array[:, :8, 0].mean() < guide_array[:, 8:, 0].mean() - 60.0
+
+    fused_output, fused_report = run_project("project_fused", True, True)
+    assert fused_output.shape == (64, 64, 3)
+    assert fused_report["settings"]["appearance_guide_path"] == str(external_path)
+    assert fused_output[:, :32, 0].mean() < fused_output[:, 32:, 0].mean() - 60.0
