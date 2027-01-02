@@ -111,6 +111,14 @@ Configuration item descriptions are listed below.
   - `base_size`. Base guide side length in pixels. Type `int`. Range [2, ).
   - `base_pool_path`. Base guide image folder path or `null`. Type `typing.Union[str, None]`.
   - `base_images`. Optional base guide image paths. Type `list[str]`.
+  - `external_guide_path`. Optional external guide image path blended into the base guide or `null`.
+    Type `typing.Union[str, None]`.
+  - `external_guide_weight`. Blend weight of the external guide at the base guide size. Type `float`. Range [0, 1].
+  - `appearance_guide_path`. Optional appearance guide image path for low frequency appearance fusion or `null`.
+    Type `typing.Union[str, None]`.
+  - `appearance_guide_strength`. Appearance fusion blend weight. Type `float`. Range [0, 1].
+  - `appearance_guide_low_resolution`. Maximum low resolution appearance grid side. Type `int`. Range [64, 4096].
+  - `appearance_guide_detail_gain`. Gain for the synthesized high frequency detail. Type `float`. Range [0, 4].
   - `levels`. Ordered level list with `downscale` and `fragments_path` items. Type `list[dict]`.
   - `keep_intermediate`. Whether to keep intermediate level outputs. Type `bool`.
 
