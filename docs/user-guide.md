@@ -162,6 +162,12 @@ The hierarchical mode reads the following fields:
 - `base_size` is the starting generated guide side length in pixels.
 - `base_pool_path` is the fallback folder of base guide images.
 - `base_images` is the optional list of base guide images.
+- `external_guide_path` is the optional external guide image blended into the base guide.
+- `external_guide_weight` is the external guide blend weight in the range from 0 to 1.
+- `appearance_guide_path` is the optional appearance guide image for low-frequency appearance fusion.
+- `appearance_guide_strength` is the appearance fusion blend weight in the range from 0 to 1.
+- `appearance_guide_low_resolution` is the maximum low-resolution appearance grid side in pixels.
+- `appearance_guide_detail_gain` is the gain for the synthesized high-frequency detail.
 - `levels` is the ordered list of level objects with `downscale` and `fragments_path` fields.
 - `keep_intermediate` keeps the intermediate level outputs in the hidden work folder.
 

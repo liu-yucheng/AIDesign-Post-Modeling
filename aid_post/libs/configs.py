@@ -466,6 +466,12 @@ class BlendersConfig(Config):
         cls._verify_int_with_default(hierarchy, "block_size", 16, 2, None)
         cls._verify_int_with_default(hierarchy, "base_size", minimum_tile, 2, None)
         cls._verify_optional_string(hierarchy, "base_pool_path")
+        cls._verify_optional_string(hierarchy, "external_guide_path")
+        cls._verify_float_with_default(hierarchy, "external_guide_weight", 1.0, 0.0, 1.0)
+        cls._verify_optional_string(hierarchy, "appearance_guide_path")
+        cls._verify_float_with_default(hierarchy, "appearance_guide_strength", 1.0, 0.0, 1.0)
+        cls._verify_int_with_default(hierarchy, "appearance_guide_low_resolution", 1024, 64, 4096)
+        cls._verify_float_with_default(hierarchy, "appearance_guide_detail_gain", 1.0, 0.0, 4.0)
         cls._verify_bool_with_default(hierarchy, "keep_intermediate", True)
 
         if "base_images" not in hierarchy or hierarchy["base_images"] is None:

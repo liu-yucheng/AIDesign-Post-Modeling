@@ -20,7 +20,7 @@ import typing
 import numpy
 from PIL import Image
 
-from aid_post.libs import quilters
+from aid_post.libs import png_stream, quilters
 
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
 """Supported fragment image file extensions."""
@@ -107,6 +107,7 @@ class HierarchicalAssembler:
         self._levels = list(self._settings["levels"])
         self._tile_size = int(config["frag_resolution"])
         self._work_path = self._project_path / ".hierarchical-work"
+        self._appearance_guide_image = None
         self._prepared = False
 
     def _log(self, message: str) -> None:
@@ -179,7 +180,7 @@ class HierarchicalAssembler:
         return [candidates[int(index)] for index in indices]
 
     def _prepare_base_guide(self, base_path: pathlib.Path, destination: pathlib.Path) -> pathlib.Path:
-        """Load one base image and save it at the base guide size.
+        """Load one base image and apply the optional external guide blend at the base size.
 
         Args:
             base_path (pathlib.Path): Selected base image path.
@@ -187,17 +188,48 @@ class HierarchicalAssembler:
 
         Returns:
             pathlib.Path: Saved guide image path.
+
+        Raises:
+            FileNotFoundError: If the configured external guide image is missing.
         """
         destination.parent.mkdir(parents=True, exist_ok=True)
+        target_size = (self._base_size, self._base_size)
 
         with Image.open(str(base_path)) as image:
             converted = image.convert("RGB")
 
-            if converted.size != (self._base_size, self._base_size):
-                converted = converted.resize((self._base_size, self._base_size), resample=Image.LANCZOS)
+            if converted.size != target_size:
+                converted = converted.resize(target_size, resample=Image.LANCZOS)
 
-            converted.save(destination)
+            base_array = numpy.asarray(converted, dtype=numpy.float32)
 
+        external_value = self._settings.get("external_guide_path")
+        external_weight = float(self._settings.get("external_guide_weight", 1.0))
+        combined = base_array
+
+        if external_value is not None and len(str(external_value).strip()) > 0 and external_weight > 0.0:
+            external_path = _resolve_project_path(self._project_path, external_value)
+
+            if not external_path.is_file():
+                raise FileNotFoundError(f"External guide image does not exist: {external_path}")
+
+            with Image.open(str(external_path)) as external_image:
+                external_converted = external_image.convert("RGB")
+
+                if external_converted.size != target_size:
+                    external_converted = external_converted.resize(target_size, resample=Image.LANCZOS)
+
+                external_array = numpy.asarray(external_converted, dtype=numpy.float32)
+
+            weight = min(1.0, max(0.0, external_weight))
+            combined = base_array * (1.0 - weight) + external_array * weight
+            self._log(
+                f"Base guide external blend:  Source: {external_path}\n"
+                f"  Weight: {weight}  Base image weight: {1.0 - weight}"
+            )
+
+        guide_array = numpy.clip(numpy.rint(combined), 0.0, 255.0).astype(numpy.uint8)
+        Image.fromarray(guide_array, mode="RGB").save(destination)
         return destination
 
     def _build_level_config(
@@ -238,16 +270,249 @@ class HierarchicalAssembler:
         guide_settings["pixel_scale"] = int(ratio)
         return level_config
 
+    def _prepare_appearance_guide(self) -> None:
+        """Load and cache the optional appearance guide at its low resolution.
+
+        Raises:
+            FileNotFoundError: If the configured appearance guide image is missing.
+        """
+        guide_value = self._settings.get("appearance_guide_path")
+
+        if guide_value is None or len(str(guide_value).strip()) == 0:
+            self._appearance_guide_image = None
+            return
+
+        guide_path = _resolve_project_path(self._project_path, guide_value)
+
+        if not guide_path.is_file():
+            raise FileNotFoundError(f"Appearance guide image does not exist: {guide_path}")
+
+        cache_side = int(self._settings.get("appearance_guide_low_resolution", 1024))
+        with Image.open(str(guide_path)) as guide_image:
+            converted = guide_image.convert("RGB")
+            self._appearance_guide_image = converted.resize((cache_side, cache_side), resample=Image.LANCZOS)
+
+        self._log(
+            f"Appearance guide:  Source: {guide_path}  Cached side: {cache_side}\n"
+            f"  Strength: {float(self._settings.get('appearance_guide_strength', 1.0))}"
+            f"  Detail gain: {float(self._settings.get('appearance_guide_detail_gain', 1.0))}"
+        )
+
     def prepare(self) -> None:
-        """Validate the hierarchy layout and create the work folder."""
+        """Validate the hierarchy layout, load the appearance guide, and create the work folder."""
         ratio, level_count = self._validate_layout()
         self._work_path.mkdir(parents=True, exist_ok=True)
+        self._prepare_appearance_guide()
         self._log(
             f"Hierarchical assembly layout:  Base: {self._base_size}  Output: {self._output_size}\n"
             f"  Ratio: {ratio}  Levels: {level_count}  Images: {self._image_count}\n"
             f"  Fragment resolution: {self._tile_size}  Block size: {self._block_size}"
         )
         self._prepared = True
+
+    @staticmethod
+    def _sample_low_resolution_rows(
+        low_array: numpy.ndarray,
+        target_size: int,
+        row_start: int,
+        row_end: int,
+    ) -> numpy.ndarray:
+        """Sample a low resolution RGB array into output rows with bilinear interpolation.
+
+        Args:
+            low_array (numpy.ndarray): Low resolution array with shape (height, width, 3).
+            target_size (int): Target square output side length.
+            row_start (int): First output row index.
+            row_end (int): Exclusive last output row index.
+
+        Returns:
+            numpy.ndarray: Sampled row array with shape (row_end - row_start, target_size, 3).
+        """
+        low_height, low_width = int(low_array.shape[0]), int(low_array.shape[1])
+        rows = numpy.arange(row_start, row_end, dtype=numpy.float64)
+        columns = numpy.arange(target_size, dtype=numpy.float64)
+        y_values = (rows + 0.5) * low_height / float(target_size) - 0.5
+        x_values = (columns + 0.5) * low_width / float(target_size) - 0.5
+        y_low = numpy.floor(y_values).astype(numpy.int64)
+        x_low = numpy.floor(x_values).astype(numpy.int64)
+        y_fraction = (y_values - y_low)[:, None, None].astype(numpy.float32)
+        x_fraction = (x_values - x_low)[None, :, None].astype(numpy.float32)
+        y_zero = numpy.clip(y_low, 0, low_height - 1)
+        y_one = numpy.clip(y_low + 1, 0, low_height - 1)
+        x_zero = numpy.clip(x_low, 0, low_width - 1)
+        x_one = numpy.clip(x_low + 1, 0, low_width - 1)
+        top_left = low_array[numpy.ix_(y_zero, x_zero)]
+        top_right = low_array[numpy.ix_(y_zero, x_one)]
+        bottom_left = low_array[numpy.ix_(y_one, x_zero)]
+        bottom_right = low_array[numpy.ix_(y_one, x_one)]
+        top = top_left * (1.0 - x_fraction) + top_right * x_fraction
+        bottom = bottom_left * (1.0 - x_fraction) + bottom_right * x_fraction
+        return (top * (1.0 - y_fraction) + bottom * y_fraction).astype(numpy.float32)
+
+    def _low_resolution_side(self, target_size: int) -> int:
+        """Compute the low resolution appearance grid side for one level.
+
+        Args:
+            target_size (int): Target level side length.
+
+        Returns:
+            int: Low resolution grid side length.
+        """
+        configured = int(self._settings.get("appearance_guide_low_resolution", 1024))
+        return min(configured, max(64, int(target_size) // 8))
+
+    def _appearance_guide_low(self, target_size: int, low_resolution_side: int) -> numpy.ndarray:
+        """Return the cached appearance guide resized to the level low resolution grid.
+
+        Args:
+            target_size (int): Target level side length.
+            low_resolution_side (int): Low resolution grid side length.
+
+        Returns:
+            numpy.ndarray: Low resolution guide array with shape (side, side, 3) and type float32.
+        """
+        _ = target_size
+        resized = self._appearance_guide_image.resize(
+            (low_resolution_side, low_resolution_side),
+            resample=Image.LANCZOS,
+        )
+        return numpy.asarray(resized, dtype=numpy.float32)
+
+    def _apply_appearance_fusion(
+        self,
+        image_path: pathlib.Path,
+        target_size: int,
+        guide_path: pathlib.Path,
+        refresh_artifacts: bool = True,
+    ) -> float:
+        """Fuse guide low frequency appearance with synthesized high frequency detail.
+
+        Args:
+            image_path (pathlib.Path): Synthesized level image path that is overwritten in place.
+            target_size (int): Level image side length.
+            guide_path (pathlib.Path): Guide image path used by the final level artifacts.
+            refresh_artifacts (bool): Whether to rebuild the preview and comparison images.
+
+        Returns:
+            float: Elapsed fusion time in seconds.
+        """
+        if self._appearance_guide_image is None:
+            return 0.0
+
+        started = time.time()
+        strength = min(1.0, max(0.0, float(self._settings.get("appearance_guide_strength", 1.0))))
+        detail_gain = max(0.0, float(self._settings.get("appearance_guide_detail_gain", 1.0)))
+
+        if strength <= 0.0:
+            return 0.0
+
+        low_side = self._low_resolution_side(target_size)
+        guide_low = self._appearance_guide_low(target_size, low_side)
+
+        if target_size <= 4096:
+            with Image.open(str(image_path)) as image:
+                output_array = numpy.asarray(image.convert("RGB"), dtype=numpy.float32)
+            output_low_image = (
+                Image.fromarray(numpy.clip(numpy.rint(output_array), 0, 255).astype(numpy.uint8), mode="RGB")
+                .resize((low_side, low_side), resample=Image.BOX)
+                .resize((target_size, target_size), resample=Image.BICUBIC)
+            )
+            output_low = numpy.asarray(output_low_image, dtype=numpy.float32)
+            guide_low_image = Image.fromarray(
+                numpy.clip(numpy.rint(guide_low), 0, 255).astype(numpy.uint8), mode="RGB"
+            ).resize((target_size, target_size), resample=Image.BICUBIC)
+            guide_expanded = numpy.asarray(guide_low_image, dtype=numpy.float32)
+            detail = output_array - output_low
+            fused = guide_expanded + detail_gain * detail
+            if strength < 1.0:
+                fused = strength * fused + (1.0 - strength) * output_array
+            fused_array = numpy.clip(numpy.rint(fused), 0.0, 255.0).astype(numpy.uint8)
+            Image.fromarray(fused_array, mode="RGB").save(image_path)
+        else:
+            with Image.open(str(image_path)) as full_image:
+                source_image = full_image if full_image.mode == "RGB" else full_image.convert("RGB")
+                output_low_image = source_image.resize((low_side, low_side), resample=Image.BOX)
+                output_low = numpy.asarray(output_low_image, dtype=numpy.float32)
+                temporary_path = image_path.with_name(image_path.stem + ".fused.png")
+                compress_level = int(self._quilt_settings.get("png_compress_level", 6))
+                row_step = 128
+
+                with png_stream.PngStreamWriter(temporary_path, target_size, target_size, compress_level) as writer:
+                    for row_start in range(0, target_size, row_step):
+                        row_end = min(target_size, row_start + row_step)
+                        source_rows = numpy.asarray(
+                            source_image.crop((0, row_start, target_size, row_end)),
+                            dtype=numpy.float32,
+                        )
+                        output_rows = self._sample_low_resolution_rows(
+                            output_low,
+                            target_size,
+                            row_start,
+                            row_end,
+                        )
+                        guide_rows = self._sample_low_resolution_rows(
+                            guide_low,
+                            target_size,
+                            row_start,
+                            row_end,
+                        )
+                        detail = source_rows - output_rows
+                        fused = guide_rows + detail_gain * detail
+                        if strength < 1.0:
+                            fused = strength * fused + (1.0 - strength) * source_rows
+                        writer.write_rows(numpy.clip(numpy.rint(fused), 0.0, 255.0).astype(numpy.uint8))
+
+                temporary_path.replace(image_path)
+
+        if refresh_artifacts:
+            self._refresh_preview_and_comparison(image_path, target_size, guide_path)
+        return time.time() - started
+
+    def _refresh_preview_and_comparison(
+        self, image_path: pathlib.Path, target_size: int, guide_path: pathlib.Path
+    ) -> None:
+        """Rebuild the final preview and comparison images from the fused output.
+
+        Args:
+            image_path (pathlib.Path): Final fused output image path.
+            target_size (int): Final output side length.
+            guide_path (pathlib.Path): Guide image path used by the final level.
+        """
+        prefix = "Blended-"
+        if not image_path.name.startswith(prefix) or not image_path.name.endswith(".png"):
+            return
+
+        base_label = image_path.name[len(prefix) : -len(".png")]
+        preview_path = self._project_path / f"Preview-{base_label}.png"
+        comparison_path = self._project_path / f"Comparison-{base_label}.png"
+        save_preview = bool(self._quilt_settings.get("save_preview", True))
+        save_comparison = bool(self._quilt_settings.get("save_comparison", True))
+        with Image.open(str(image_path)) as image:
+            source_image = image if image.mode == "RGB" else image.convert("RGB")
+
+            if save_preview:
+                preview_side = int(self._quilt_settings.get("preview_max_side", 1600))
+                preview_image = source_image.resize((preview_side, preview_side), resample=Image.LANCZOS)
+                preview_image.save(preview_path, optimize=True)
+
+            if save_comparison:
+                comparison_side = int(self._quilt_settings.get("comparison_max_side", 4096))
+                maximum_output_side = max(int(target_size), int(target_size))
+                upper_side = max(64, (maximum_output_side - 1) // 2)
+                comparison_side = max(1, min(comparison_side, upper_side))
+                generated_panel = source_image.resize(
+                    (comparison_side, comparison_side),
+                    resample=Image.LANCZOS,
+                )
+                with Image.open(str(guide_path)) as guide_image:
+                    guide_panel = guide_image.convert("RGB").resize(
+                        (comparison_side, comparison_side),
+                        resample=Image.LANCZOS,
+                    )
+                combined = Image.new("RGB", (comparison_side * 2, comparison_side))
+                combined.paste(generated_panel, (0, 0))
+                combined.paste(guide_panel, (comparison_side, 0))
+                combined.save(comparison_path, optimize=True)
 
     def _run_one_level(
         self,
@@ -363,6 +628,12 @@ class HierarchicalAssembler:
                 output_path=output_path,
                 level_seed=level_seed,
             )
+            fusion_elapsed = self._apply_appearance_fusion(
+                result_path,
+                current_size,
+                current_guide_path,
+                refresh_artifacts=final_level,
+            )
             level_record = {
                 "level": level_index + 1,
                 "downscale": int(level.get("downscale", 0)),
@@ -371,6 +642,7 @@ class HierarchicalAssembler:
                 "guide_path": str(current_guide_path),
                 "output_path": str(result_path),
                 "elapsed_seconds": elapsed,
+                "appearance_fusion_seconds": fusion_elapsed,
             }
             level_records.append(level_record)
             current_guide_path = result_path
